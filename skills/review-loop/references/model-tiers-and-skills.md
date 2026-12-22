@@ -1,48 +1,98 @@
 # Model Tiers, Companion Skills & Edge-Case Checklists
 
-## 1. Model-Tier Routing Matrix
+## 1. Generalized Capability Tiers (Model-Agnostic Spec)
 
-Use the `Model` argument on `invoke_subagent` intentionally so high-cost reasoning is reserved for adversarial/subtle tasks while fast tiers handle mechanical work.
+Define roles by **capability tier**, never by brittle legacy aliases (`pro`, `flash`, and `flash_lite` are deprecated/legacy names and may not exist).
 
-| Role / Task | Subagent Type | Recommended Model | Rationale |
+| Tier ID | Purpose | Characteristics |
+|---|---|---|
+| **`TIER-HIGH`** | **High-Reasoning / Adversarial** | Strongest available reasoning & coding accuracy. Used for adversarial skeptics, bug-class probes, security audits, full confirmation gates, final max-loop review-only passes, and subtle concurrency/security/cross-platform root-cause fixes. |
+| **`TIER-BALANCED`** | **Standard / General** | Strong coding & coordination with lower latency/quota cost than `TIER-HIGH`. Used for per-repo coordinators, routine scoped fixes, cleanup/simplification lenses, and standard test-gap reviews. |
+| **`TIER-FAST`** | **Fast / Lightweight** | Highest speed & lowest token/quota cost. Used for repo discovery, snapshot script execution, simple factual/docs lookup, and mechanical scans. |
+| **`TIER-ORCH`** | **Orchestrator (Optional)** | Paired planner + fast executor model when available in the runtime, suitable for multi-step per-repo coordination loops. |
+| **`inherit`** | **Session Default** | Uses the parent session's active model. Final fallback when explicit selection is unavailable, restricted by plan, or unsupported by the runtime. |
+
+### Role-to-Tier Matrix
+
+| Role / Task | Subagent Type (with Fallback) | Target Tier | Rationale |
 |---|---|---|---|
-| Repo discovery & snapshot script execution | Main caller / `self` | `flash_lite` or `flash` | Mechanical git/filesystem inventory |
-| Simple factual/docs lookup | `research` | `flash` | Fast read-only scanning |
-| Test coverage check (simple CRUD/scripts) | `test-engineer` | `flash` or `inherit` | Structured checklist & test gap spotting |
-| Code cleanup / simplification lens | `code-reviewer` | `flash` or `inherit` | Readability & dead-code scan after correctness stabilizes |
-| Per-Repo Review Coordinator (multi-repo tree) | `self` (needs `EnableSubagentTools: true`) | `inherit` | Orchestrates child specialists & deduplicates findings |
-| **Adversarial Skeptic Reviewer** | `code-reviewer` | **`pro`** | Highest priority for finding subtle logic, race, and edge-case flaws |
-| **Linked-Code & Bug-Class Probe** | `code-reviewer` / `research` | **`pro`** | Cross-file invariant reasoning & spotting non-obvious bug siblings |
-| **Security & Hardening Audit** | `security-auditor` | **`pro`** | Threat modeling, injection, auth/CORS, secrets, K8s/Docker escapes |
-| **Full Confirmation Gate (final pass)** | `code-reviewer` | **`pro`** | Independent final gate after delta passes clean |
-| Per-Repo Fix Subagent (routine edits) | `self` | `inherit` | Accurate scoped edits + offline test execution |
-| Per-Repo Fix Subagent (concurrency/security/root-cause) | `self` | `pro` | Avoids oscillating/band-aid patches |
+| Repo discovery & snapshot script execution | Main caller / `self` | `TIER-FAST` | Mechanical git/filesystem inventory |
+| Simple factual/docs lookup | `research` (fallback: `self`) | `TIER-FAST` | Fast read-only scanning |
+| Test coverage check (simple CRUD/scripts) | `test-engineer` (fallback: `self`) | `TIER-BALANCED` or `TIER-FAST` | Structured checklist & test gap spotting |
+| Code cleanup / simplification lens | `code-reviewer` (fallback: `self`) | `TIER-BALANCED` or `TIER-FAST` | Readability & dead-code scan after correctness stabilizes |
+| Per-Repo Review Coordinator (multi-repo tree) | `self` (`EnableSubagentTools: true`) | `TIER-ORCH` or `TIER-BALANCED` | Orchestrates child specialists & deduplicates findings |
+| **Adversarial Skeptic Reviewer** | `code-reviewer` (fallback: `self`) | **`TIER-HIGH`** | Highest priority for finding subtle logic, race, and edge-case flaws |
+| **Linked-Code & Bug-Class Probe** | `code-reviewer` / `research` (fallback: `self`) | **`TIER-HIGH`** | Cross-file invariant reasoning & spotting non-obvious bug siblings |
+| **Security & Hardening Audit** | `security-auditor` (fallback: `self`) | **`TIER-HIGH`** | Threat modeling, injection, auth/CORS, secrets, K8s/Docker escapes |
+| **Full Confirmation Gate / Max-Loop Final Review** | `code-reviewer` (fallback: `self`) | **`TIER-HIGH`** | Independent final full-diff gate |
+| Per-Repo Fix Subagent (routine edits) | `self` | `TIER-BALANCED` | Accurate scoped edits + offline test execution |
+| Per-Repo Fix Subagent (concurrency/security/root-cause) | `self` | **`TIER-HIGH`** | Avoids oscillating/band-aid patches |
+
+## 2. Current Model Snapshot & Live Selection Logic
+
+### Current Antigravity / Gemini Snapshot *(Last Verified: 2026-12-23)*
 
 > [!NOTE]
-> In Antigravity `invoke_subagent`, stick to `inherit`, `flash_lite`, `flash`, or `pro` unless the user explicitly asks for a specific named model. Also verify whether a chosen subagent type supports nested subagents (`EnableSubagentTools`) and shell access — built-in read-only personas (e.g., `code-reviewer`, `security-auditor`) typically have **no shell tool**, so always pass pre-generated snapshot paths.
+> Verify availability against the live tool schema (`invoke_subagent` `Model` options, `swarm models`, or IDE/CLI picker) before every run — model lineups and plan eligibility change frequently.
 
-## 2. Companion Skills (Install Before Starting)
+| Tier ID | Preferred Order (Try Left → Right) | Notes |
+|---|---|---|
+| **`TIER-HIGH`** | `Gemini Carbon (High)` → `Gemini Neon (XHigh)` → `Gemini Neon (High)` → `Gemini Carbon (Medium)` | Carbon & Neon require paid eligible plans (not Free/Starter Quota). |
+| **`TIER-BALANCED`** | `Gemini Neon (Medium)` → `Gemini Carbon (Medium)` → `Gemini Helium (High)` → `inherit` | Helium is high-efficiency; good default if Neon/Carbon quota is tight. |
+| **`TIER-FAST`** | `Gemini Helium (Medium)` → `Gemini Helium (Low)` → `Gemini Hydrogen (Medium)` → `Gemini Hydrogen (Low)` | Hydrogen is available across all plans (including Free/Plus/Starter Quota). |
+| **`TIER-ORCH`** | `Orchestrator (Carbon)` → `Orchestrator (Neon)` → `inherit` | Pairs a planner model with a faster executor model. |
 
-Rather than duplicating full third-party plugins, install these companion skills from their canonical sources:
+*Legacy note:* `pro`, `flash`, and `flash_lite` are **legacy aliases** and should not be assumed present or mapped to current frontier models.
 
-| Skill | Status | Install Location | Fallback if Missing |
+### Dynamic Model Selection Steps
+
+1. **Inspect live models:** Check the models actually exposed by the current runtime/tool schema (and respect any explicit model requested by the user).
+2. **Pick first eligible model per tier:** Select the highest-priority model in the target tier that exists **and** is eligible under the user's active plan/quota.
+3. **Auto-refresh rule when a listed model is missing or deprecated:**
+   - Run web research against official sources:
+     - `https://antigravity.google/docs/models.md`
+     - `https://antigravity.google/api/releases.json`
+     - or `search_web` scoped to `domain: "antigravity.google"` for current Gemini / Antigravity models and thinking levels.
+   - Re-map the newly available models onto `TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, and `TIER-ORCH` by capability/latency/quota tier.
+   - **Updating this file:** If you are working inside [DSH007/Gemini-or-Antigravity-Skills](https://github.com/DSH007/Gemini-or-Antigravity-Skills) (or with explicit user permission to update installed skills), update the snapshot table above and its `Last Verified` date (mirroring per your sync rules if configured). Otherwise, use the refreshed mapping for the active session and note it in the final report without silently modifying unrelated skill files.
+4. **Usage-limit / unavailable-model fallback chain:**
+   - On quota exhaustion, rate limit, plan restriction, or model-not-found error:
+     1. Try the **next model in the same tier** (e.g., `TIER-HIGH`: `Gemini Carbon (High)` → `Gemini Neon (XHigh)` → `Gemini Neon (High)` → `Gemini Carbon (Medium)`).
+     2. If the entire tier is unavailable/exhausted, step down one tier (`TIER-HIGH` → `TIER-BALANCED` → `TIER-FAST` → `inherit`).
+     3. If a runtime rejects explicit `Model` overrides entirely, omit `Model` (use `inherit`).
+   - **Transparency rule:** Whenever a `TIER-HIGH` review or fix falls back to a lower tier or `inherit`, **explicitly report the fallback and reason** in the final summary (never silently downgrade).
+
+> [!TIP]
+> Built-in read-only personas (e.g., `code-reviewer`, `security-auditor`) typically have **no shell or directory-listing tool**, and only coordinators with `EnableSubagentTools: true` (e.g., `self`) can spawn nested subagents. Always pre-generate snapshot files before invoking reviewers.
+
+## 3. Companion Skills (Install Before Starting)
+
+Rather than duplicating full third-party plugins, install these companion skills from their canonical public sources:
+
+| Skill | Status | Canonical Source / Install Location | Fallback if Missing |
 |---|---|---|---|
-| `devils-advocate-spec-implementation` | Recommended | `Gemini-or-Antigravity-Skills/skills/` (same repo) | Use Template 2 & 3 in `reviewer-prompts.md` |
+| `devils-advocate-spec-implementation` | Recommended | [DSH007/Gemini-or-Antigravity-Skills](https://github.com/DSH007/Gemini-or-Antigravity-Skills) (`skills/devils-advocate-spec-implementation/`) | Use Templates 2 & 3 in `reviewer-prompts.md` |
 | `code-review-and-quality` | Recommended | Marketplace plugin: `agent-skills` | Use Template 2 severity labels (`Critical`/`Required`/`Consider`/`Nit`) |
 | `doubt-driven-development` | Recommended | Marketplace plugin: `agent-skills` | Enforce no-`CLAIM` separation & manual reconciliation manually |
 | `code-simplification` | Optional | Marketplace plugin: `agent-skills` | Use Template 4 in `reviewer-prompts.md` |
-| `security-and-hardening` | Recommended (when touching auth/APIs/infra) | Marketplace plugin: `agent-skills` | Use `security-auditor` subagent + checklist §3C below |
-| `debugging-and-error-recovery` | Recommended (on stall/oscillation) | Marketplace plugin: `agent-skills` | Escalate root-cause trace to a `pro` subagent |
+| `security-and-hardening` | Recommended (when touching auth/APIs/infra) | Marketplace plugin: `agent-skills` | Use `security-auditor` subagent + checklist §4C below |
+| `debugging-and-error-recovery` | Recommended (on stall/oscillation) | Marketplace plugin: `agent-skills` | Escalate root-cause trace to a `TIER-HIGH` subagent |
 | `test-driven-development` | Optional (for bugfix regression tests) | Marketplace plugin: `agent-skills` | Explicitly request failing-then-passing regression checks |
-| `git-workflow-and-versioning` | Recommended (if committing after loop) | Marketplace plugin: `agent-skills` | Run secret scan + `git diff --staged` + atomic commits manually |
+| `git-workflow-and-versioning` | Recommended (if committing after a `CONFIRMED_CLEAN` loop) | Marketplace plugin: `agent-skills` | Run secret scan + `git diff --staged` + atomic commits manually |
+
+**Installing `devils-advocate-spec-implementation` (from the public repo):**
+```bash
+git clone https://github.com/DSH007/Gemini-or-Antigravity-Skills.git
+cp -a Gemini-or-Antigravity-Skills/skills/devils-advocate-spec-implementation ~/.gemini/config/skills/
+```
 
 **What IS bundled inside `skills/review-loop/`:**
-- `SKILL.md` — full orchestration rules, triggers, delta→full confirmation cadence, max 10 loops, hierarchical multi-repo flow
+- `SKILL.md` — full orchestration rules, triggers, strict commit/push policy, delta→full confirmation cadence, max 10 loops + final review-only full-diff pass, hierarchical multi-repo flow
 - `references/reviewer-prompts.md` — standalone adversarial/coordinator/probe/cleanup/confirmation/fixer prompts
-- `references/model-tiers-and-skills.md` — this guide & edge-case checklists
+- `references/model-tiers-and-skills.md` — this guide, dynamic model selection/fallback rules, & edge-case checklists
 - `scripts/prepare_review_snapshot.py` — stdlib-only multi-repo snapshot & raw-byte EOL/BOM/trailing-LF auditor
 
-## 3. Domain Edge-Case Audit Checklists
+## 4. Domain Edge-Case Audit Checklists
 
 Hand the relevant section(s) to reviewers as part of `CONTRACT` when those file types are in scope.
 

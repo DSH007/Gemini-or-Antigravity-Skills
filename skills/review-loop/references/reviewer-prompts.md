@@ -21,15 +21,16 @@ Strict boundaries:
 - Do NOT modify any file in <absolute_repo_path>. You are read-only by policy against the target repo.
 - Never assume read-only child subagents (like code-reviewer) have shell tools; pass them the exact absolute paths inside SNAPSHOT DIR.
 - If a specialist TypeName (`code-reviewer`, `security-auditor`, `test-engineer`, `research`) is unavailable in this environment, substitute `TypeName: "self"` with the exact prompt template.
+- Resolve each `TIER-*` label against live available models (and fallbacks) using `references/model-tiers-and-skills.md`.
 
 Your job:
 1. Read `repo_manifest.json`, `status.txt`, `eol_bom_report.txt`, and `diff.txt` (or `delta.diff` in delta mode) inside SNAPSHOT DIR.
 2. Spawn fresh-context child subagents appropriate to the touched files:
-   - Mandatory: Adversarial Skeptic (Model: "pro", TypeName: "code-reviewer" or fallback "self") using Template 2.
-   - If delta mode AND (PREVIOUS BUG CLASSES is non-empty OR any delta file alters a public signature, shared helper, config key, env var, K8s selector/probe, Dockerfile, `.gitignore`/`.gitattributes`, or deploy script): Linked-Code & Bug-Class Probe (Model: "pro", TypeName: "code-reviewer" / "research" or fallback "self") using Template 3.
-   - If security/auth/CORS/secrets/Docker/K8s/CI files touched: security-auditor (Model: "pro"; fallback "self").
-   - If behavioral logic changed and test coverage is unclear: test-engineer (Model: "flash" or "inherit"; fallback "self").
-   - If large refactor (>100 lines) or duplication suspected: code-simplification lens (Model: "flash"; fallback "self").
+   - Mandatory: Adversarial Skeptic (Tier: `TIER-HIGH`, TypeName: `code-reviewer` or fallback `self`) using Template 2.
+   - If delta mode AND (PREVIOUS BUG CLASSES is non-empty OR any delta file alters a public signature, shared helper, config key, env var, K8s selector/probe, Dockerfile, `.gitignore`/`.gitattributes`, or deploy script): Linked-Code & Bug-Class Probe (Tier: `TIER-HIGH`, TypeName: `code-reviewer` / `research` or fallback `self`) using Template 3.
+   - If security/auth/CORS/secrets/Docker/K8s/CI files touched: `security-auditor` (Tier: `TIER-HIGH`; fallback `self`).
+   - If behavioral logic changed and test coverage is unclear: `test-engineer` (Tier: `TIER-BALANCED` or `TIER-FAST`; fallback `self`).
+   - If large refactor (>100 lines) or duplication suspected: code-simplification lens (Tier: `TIER-BALANCED` or `TIER-FAST`; fallback `self`).
 3. Wait for all child subagents to finish. Deduplicate overlapping findings and verify every cited file:line actually exists on disk.
 4. Return ONE consolidated report to the parent caller containing:
    - REPO, ROUND, REVIEW MODE
@@ -40,7 +41,7 @@ Your job:
 
 ---
 
-## 2. Adversarial Skeptic Reviewer (`Model: "pro"`, `TypeName: "code-reviewer"`)
+## 2. Adversarial Skeptic Reviewer (Tier: `TIER-HIGH`, `TypeName: "code-reviewer"` or fallback `"self"`)
 
 Paste **this prompt verbatim** so it overrides balanced/praise-heavy persona defaults. Pass **only** `CONTRACT` + snapshot paths (never the author's `CLAIM`).
 
@@ -75,7 +76,7 @@ Output rules:
 
 ---
 
-## 3. Linked-Code & Existing-Code Bug-Class Probe (`Model: "pro"`)
+## 3. Linked-Code & Existing-Code Bug-Class Probe (Tier: `TIER-HIGH`)
 
 Run whenever a previous round found a `Critical` or `Required` defect in changed code.
 
@@ -99,7 +100,7 @@ Report:
 
 ---
 
-## 4. Code Cleanup & Simplification Lens (`Model: "flash"` or `"inherit"`)
+## 4. Code Cleanup & Simplification Lens (Tier: `TIER-BALANCED` or `TIER-FAST`)
 
 Use only after correctness is stabilized or on large (>100-line) refactors. Never bundle speculative refactors into a critical bugfix round.
 
@@ -120,13 +121,14 @@ Label suggestions Consider or Nit (Required only if dead/broken code or misleadi
 
 ---
 
-## 5. Full Confirmation Gate Reviewer (`Model: "pro"`, fresh context)
+## 5. Full Confirmation Gate / Max-Loop Final Review-Only Reviewer (Tier: `TIER-HIGH`, fresh context)
 
-Run **only after** a delta round returned `CLEAN`. Must use a **brand-new** subagent with zero memory of prior rounds.
+Run **after** a delta round returned `CLEAN`, **or** as the **one final review-only full code-difference pass** when `max_loops` (10) is reached without `CONFIRMED_CLEAN` (**no fixes applied** in the max-loop pass). Must use a **brand-new** subagent with zero memory of prior rounds.
 
 ```text
-FINAL FULL CONFIRMATION REVIEW (fresh-context adversarial gate).
-Prior delta checks reported clean. Your job is to try ONE LAST TIME to catch anything missed across the ENTIRE in-scope artifact before sign-off.
+FINAL FULL REVIEW (fresh-context adversarial gate; REVIEW-ONLY — do not suggest edits that auto-apply).
+Run mode: <clean-delta confirmation | max-loop final full-diff review>.
+Your job is to try ONE LAST TIME to catch anything missed across the ENTIRE in-scope artifact before sign-off or handing back to the user.
 
 Inspect:
 - Repo root: <absolute_repo_path>
@@ -152,9 +154,9 @@ VERDICT: CONFIRMED_CLEAN (0 Critical, 0 Required) or VERDICT: FINDINGS_PRESENT.
 
 ---
 
-## 6. Per-Repo Fix Subagent (`TypeName: "self"`, `Model: "inherit"` or `"pro"`)
+## 6. Per-Repo Fix Subagent (`TypeName: "self"`, Tier: `TIER-BALANCED` or `TIER-HIGH`)
 
-Spawned **by the main caller** — one isolated subagent per repository with `ACTIONABLE` findings.
+Spawned **by the main caller** — one isolated subagent per repository with `ACTIONABLE` findings (only when `round < max_loops`).
 
 ```text
 You are the Fix Subagent for ONE repository only:
@@ -162,7 +164,7 @@ REPO: <absolute_repo_path>
 
 Strict boundaries:
 - Edit files ONLY inside <absolute_repo_path>. Never touch other repositories.
-- Do NOT commit or push. Leave changes in the working tree for the next review-loop verification pass.
+- Do NOT commit or push under any condition. Leave changes in the working tree for the next review-loop verification pass.
 - Do NOT weaken tests, suppress linters, silence exceptions, or remove functionality to make checks pass.
 - Preserve existing line endings/BOM conventions (LF no BOM for .md/.py/.sh/.yaml/.json; CRLF + UTF-8 BOM for .ps1 where required by repo conventions). Ensure trailing newline on text files.
 
