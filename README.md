@@ -1,6 +1,6 @@
 # Gemini-or-Antigravity-Skills
 
-Reusable Antigravity / Gemini skills for project scaffolding, workspace & environment setup, diagnostics, metric-driven improvement planning, and devil's-advocate to-the-spec implementation.
+Reusable Antigravity / Gemini skills for project scaffolding, workspace & environment setup, diagnostics, metric-driven improvement planning, devil's-advocate to-the-spec implementation, and hierarchical multi-repo review loops.
 
 ## Included Skills (`skills/`)
 
@@ -13,6 +13,7 @@ Reusable Antigravity / Gemini skills for project scaffolding, workspace & enviro
 | `scaffold-doctor` | Diagnose scaffold drift, `.agents/` validity, `.gitignore`/secret hygiene, and broken entrypoints |
 | `improvement-plan-with-metrics` | Create improvement plans grounded in reproducible baselines, target metrics, and non-regression guardrails |
 | `devils-advocate-spec-implementation` | Implement plans strictly to spec with Devil's Advocate decision gates and traceability audits |
+| `review-loop` | Bounded (max 10 loops) adversarial, hierarchical multi-repo review-and-fix loop with delta-first checks, bug-class probes, and full confirmation gates |
 
 ## Installing Globally
 
