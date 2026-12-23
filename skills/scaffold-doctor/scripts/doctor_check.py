@@ -152,10 +152,13 @@ def audit_agents_dir(root: Path) -> tuple[int, int]:
     warns = 0
     fails = 0
     agents_dir = next((root / d for d in (".agents", ".agent", "_agents", "_agent") if (root / d).is_dir()), None)
-    has_root_rules = any((root / f).is_file() for f in ("AGENTS.md", "GEMINI.md"))
+    has_root_rules = any(
+        (root / f).is_file()
+        for f in ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md")
+    )
 
     if agents_dir is None and not has_root_rules:
-        print("[WARN] No .agents/ directory, AGENTS.md, or GEMINI.md found")
+        print("[WARN] No .agents/ directory or root agent instruction file (AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .github/copilot-instructions.md) found")
         return warns + 1, fails
 
     if agents_dir is not None:
@@ -218,7 +221,7 @@ def audit_git_hygiene(root: Path) -> tuple[int, int]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run scaffold-doctor static health checks.")
     parser.add_argument("--root", help="Project root directory to audit")
-    parser.add_argument("--skills-dir", help="Specific skills directory to audit (e.g. ~/.gemini/config/skills)")
+    parser.add_argument("--skills-dir", help="Specific skills directory to audit (e.g. ~/.agents/skills, ~/.claude/skills, ~/.codex/skills, ~/.gemini/config/skills)")
     args = parser.parse_args()
 
     if not args.root and not args.skills_dir:

@@ -1,6 +1,6 @@
 ---
 name: scaffolding-init
-description: Initializes a new or uninitialized project scaffold with standard directory layout, git hygiene, baseline lint/test/CI config, Antigravity .agents/ customizations, and a .scaffold/manifest.json tracking file ownership. Use when the user asks to run "scaffolding init", bootstrap a new repository, standardize a starter project layout, or initialize .agents/ and scaffold tracking in a repo.
+description: Initializes a new or uninitialized project scaffold with standard directory layout, git hygiene, baseline lint/test/CI config, agentic customization files (.agents/ and AGENTS.md), and a .scaffold/manifest.json tracking file ownership. Use when the user asks to run "scaffolding init", bootstrap a new repository, standardize a starter project layout, or initialize agent instructions and scaffold tracking in a repo.
 ---
 
 # Scaffolding Init
@@ -42,9 +42,9 @@ Create missing foundational files (preserve existing ones unless explicitly appr
 3. Add a `.env.example` documenting required non-secret config keys and placeholders (never real secrets).
 4. Add a minimal passing smoke test so the test runner executes cleanly from day one.
 
-### Step 4: Initialize Antigravity Customizations (`.agents/`)
+### Step 4: Initialize Agentic Customizations (`.agents/` & `AGENTS.md`)
 
-Create project-scoped Antigravity structure under `.agents/`:
+Create project-scoped, tool-agnostic agent customization structure under `.agents/` (and/or root instruction file conventions used by your coding tool):
 
 1. `.agents/AGENTS.md` (or root `AGENTS.md`): Concise project map covering:
    - Architecture & key directories

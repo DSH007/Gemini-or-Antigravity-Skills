@@ -1,6 +1,6 @@
 ---
 name: scaffold-doctor
-description: Diagnoses drift, broken Antigravity .agents/ customizations, secret/gitignore hygiene issues, missing environment keys, and broken project entrypoints across a repository scaffold. Use when the user asks to run "scaffold doctor", audit repo health, verify .agents/ skills/configs, check scaffold drift, or troubleshoot project setup issues.
+description: Diagnoses drift, broken agentic customization files (.agents/, AGENTS.md, CLAUDE.md, skills), secret/gitignore hygiene issues, missing environment keys, and broken project entrypoints across a repository scaffold. Use when the user asks to run "scaffold doctor", audit repo health, verify .agents/ skills/configs, check scaffold drift, or troubleshoot project setup issues.
 ---
 
 # Scaffold Doctor
@@ -10,7 +10,7 @@ Run a deterministic, read-only health audit across project scaffolding, `.agents
 ## When to Use
 
 - Verifying repository health after `scaffolding-init`, `workspace-init`, `env-setup`, or `scaffold-update`
-- Debugging why Antigravity skills, rules, `skills.json`, or `plugins.json` aren't loading
+- Debugging why agent skills, rules, `skills.json`, or `plugins.json` aren't loading
 - Auditing a repo for tracked secrets, missing `.gitignore` rules, stale lockfiles, or scaffold drift
 - User asks for `scaffold doctor`, "check scaffold health", or "audit project setup"
 
@@ -18,16 +18,16 @@ Run a deterministic, read-only health audit across project scaffolding, `.agents
 
 ### Step 1: Run Automated Scaffold & Customization Audit
 
-Run the bundled diagnostic script (read-only):
+Run the bundled diagnostic script (read-only; `<skills_dir>` is your tool's global skills directory, e.g. `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/config/skills`):
 
 ```bash
-python3 ~/.gemini/config/skills/scaffold-doctor/scripts/doctor_check.py --root .
+python3 "<skills_dir>/scaffold-doctor/scripts/doctor_check.py" --root .
 ```
 
-To also audit global Antigravity skills in `~/.gemini/config/skills/`:
+To also audit a global skills directory:
 
 ```bash
-python3 ~/.gemini/config/skills/scaffold-doctor/scripts/doctor_check.py --skills-dir ~/.gemini/config/skills
+python3 "<skills_dir>/scaffold-doctor/scripts/doctor_check.py" --skills-dir "<skills_dir>"
 ```
 
 ### Step 2: Check Toolchain, Dependencies & Entrypoints
@@ -35,7 +35,7 @@ python3 ~/.gemini/config/skills/scaffold-doctor/scripts/doctor_check.py --skills
 Beyond static file checks, verify runtime health:
 1. **Runtime versions**: Compare active `python3`/`node`/`go`/`rust` versions against pinned version files (`.python-version`, `.nvmrc`, `pyproject.toml`, `package.json`).
 2. **Lockfile & dependency sync**: Check if dependencies are installed and lockfiles are in sync (e.g., `uv sync --check`, `npm ls --depth=0`, `cargo check`).
-3. **Environment readiness**: Run `~/.gemini/config/skills/env-setup/scripts/check_env.py --root .` if `.env.example` exists (never print secret values).
+3. **Environment readiness**: Run `python3 "<skills_dir>/env-setup/scripts/check_env.py" --root .` if `.env.example` exists (never print secret values).
 4. **Baseline quality commands**: Verify documented lint, typecheck, and smoke-test commands execute cleanly.
 
 ### Step 3: Present Structured Health Report

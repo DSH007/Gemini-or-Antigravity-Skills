@@ -28,7 +28,7 @@ Inspect the project root for environment and dependency declarations:
 Run the bundled env checker script first in audit mode:
 
 ```bash
-python3 ~/.gemini/config/skills/env-setup/scripts/check_env.py --root .
+python3 "<skills_dir>/env-setup/scripts/check_env.py" --root .
 ```
 
 If `.env` is not ignored by git (`git check-ignore`), add `.env`, `.env.local`, and `.env.*.local` to `.gitignore` **before** creating `.env`.
@@ -54,7 +54,7 @@ Choose the repo's native isolation mechanism (do not install blindly into system
 
 1. Re-run the env checker:
    ```bash
-   python3 ~/.gemini/config/skills/env-setup/scripts/check_env.py --root .
+   python3 "<skills_dir>/env-setup/scripts/check_env.py" --root .
    ```
 2. Verify imports / runtime entrypoints inside the isolated environment (e.g., `.venv/bin/python -c "..."` or `npm run build --dry-run` / health check).
 3. If local backing services (Postgres, Redis, Ollama, Qdrant) are configured, check connectivity/health endpoints and report status (`UP` / `DOWN` / `NOT CONFIGURED`).

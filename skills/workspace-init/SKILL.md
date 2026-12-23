@@ -5,7 +5,7 @@ description: Prepares an active local developer and agent workspace for an exist
 
 # Workspace Init
 
-Prepare a checked-out repository so both the developer and Antigravity agents can build, edit, lint, and test reliably in the local workspace.
+Prepare a checked-out repository so both the developer and agentic coding tools can build, edit, lint, and test reliably in the local workspace.
 
 ## When to Use
 
@@ -35,7 +35,7 @@ Prepare a checked-out repository so both the developer and Antigravity agents ca
 
 ### Step 3: Validate `.agents/` & Editor Integration
 
-1. Inspect workspace customizations (`.agents/`, `AGENTS.md`, `GEMINI.md`, `.agents/skills.json`, `.agents/plugins.json`).
+1. Inspect workspace customizations (`.agents/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/`, `.github/copilot-instructions.md`, `.agents/skills.json`, `.agents/plugins.json`).
 2. Verify any referenced paths in `.agents/skills.json` or `.agents/plugins.json` resolve cleanly.
 3. Check editor/formatter integration (`.editorconfig`, `.vscode/settings.json` / `.vscode/extensions.json` if used) without overwriting personal user preferences.
 

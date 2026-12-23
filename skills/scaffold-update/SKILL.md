@@ -18,7 +18,7 @@ Upgrade an existing project's scaffolded files and `.agents/` customizations saf
 ## Safety Guarantees
 
 - **Dry-run first**: Always present a file-by-file change plan before modifying modified or user-owned files.
-- **Respect ownership modes** (see `~/.gemini/config/skills/scaffolding-init/references/manifest-schema.md`):
+- **Respect ownership modes** (see `<skills_dir>/scaffolding-init/references/manifest-schema.md`):
   - `managed` + unchanged SHA-256 -> safe to update automatically
   - `managed` + locally modified SHA-256 -> **must** show diff / three-way merge and ask before overwriting
   - `merge` -> patch only missing sections/keys or template-fenced blocks; preserve all user customizations
@@ -52,7 +52,7 @@ If any `MERGE` or conflict exists, show the exact proposed diff or section chang
 1. Apply `CREATE` and clean `UPDATE` files.
 2. Perform `MERGE` updates carefully:
    - For `.gitignore`: append missing rules under a clearly commented section header without removing user entries.
-   - For `.agents/AGENTS.md` / `GEMINI.md`: preserve project-specific sections and update only shared template blocks or missing required sections.
+   - For `.agents/AGENTS.md` / `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`: preserve project-specific sections and update only shared template blocks or missing required sections.
    - For structured configs (`pyproject.toml`, `package.json`): update/add targeted tool keys while preserving project dependencies and custom scripts.
 3. Never delete user files unless explicitly approved.
 
@@ -62,6 +62,6 @@ Update `template_version`, `updated_at`, and recompute `sha256` digests for all 
 
 ### Step 5: Verify Post-Update Health
 
-1. Run `scaffold-doctor` checks (e.g., `python3 ~/.gemini/config/skills/scaffold-doctor/scripts/doctor_check.py --root .`).
+1. Run `scaffold-doctor` checks (e.g., `python3 "<skills_dir>/scaffold-doctor/scripts/doctor_check.py" --root .`).
 2. Run the project's lint, typecheck, and test suite to confirm zero regressions.
 3. Report files created/updated/merged/skipped and verification command results.
