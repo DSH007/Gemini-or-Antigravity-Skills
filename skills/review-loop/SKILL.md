@@ -138,6 +138,12 @@ Re-read live files on disk for every finding, check it against the related docs 
 4. **Git guard clean**: that repo's latest `git_guard.py verify` exited 0 (non-git targets exempt).
 5. **Final-gate tier met**: `LOW` needs a clean `TIER-BALANCED` full review; `STANDARD` and `HIGH-RISK` also need at least one `TIER-HIGH` full review in this run that was not a `CONTRACT_MISREAD` (or a reported fallback, or a user override).
 
+**Clean verdict labels** — report every `CONFIRMED_CLEAN` repo with each label that applies (all of them still count as `CONFIRMED_CLEAN` elsewhere in this skill):
+- `CLEAN_WITH_ACCEPTED_TRADEOFFS`: the user explicitly accepted a `Critical`/`Required` `TRADE_OFF` or a sensitive file path.
+- `CLEAN_WITH_UNCONFIRMED_RESOLUTIONS`: a fix was not confirmed by a test or build that exercised it and passed. For fixes no test or build can exercise (comments, docs, prompt/skill wording), show them and ask the user to verify first; their confirmation counts.
+- `CLEAN_WITH_CONSIDERATIONS`: `Consider`/`Nit` findings remain unfixed.
+- `FULLY_CLEAN`: none of the above.
+
 - **Has `ACTIONABLE` findings**:
   - If **review-only mode** (explicit `"review only"` or non-checked-out target branch/range) → mark **`REVIEW_ONLY_FINDINGS`** (**no fixes**), report findings cleanly, and stop.
   - If `r < 10` (editable) → proceed to **Step 4**.
@@ -170,7 +176,7 @@ Re-read live files on disk for every finding, check it against the related docs 
 ### Step 5: Final Report & Commit-Request Gate
 
 Run `git_guard.py verify` one last time, then present a concise report with clickable file links (never stage, commit, or push):
-1. **Per-Repo Verdict Table**: Repo, Resolved Scope/Mode, Rounds Run, Final Verdict (`CONFIRMED_CLEAN` / `MAX_LOOPS_FINAL_REVIEW_FINDINGS` / `REVIEW_ONLY_FINDINGS` / `OPEN_FINDINGS` / `ERROR`), Risk Class, Models Used with calls per tier and `TIER-HIGH` used/budget (noting any fallbacks), Related Docs Used (or `none found`), Companion Skills/Personas Used (bundled vs global override).
+1. **Per-Repo Verdict Table**: Repo, Resolved Scope/Mode, Rounds Run, Final Verdict (clean label(s) from Step 3 / `MAX_LOOPS_FINAL_REVIEW_FINDINGS` / `REVIEW_ONLY_FINDINGS` / `OPEN_FINDINGS` / `ERROR`), Risk Class, Models Used with calls per tier and `TIER-HIGH` used/budget (noting any fallbacks), Related Docs Used (or `none found`), Companion Skills/Personas Used (bundled vs global override). Directly below the table, if any repo is clean, add: _"Clean means no unresolved Critical or Required findings in the reviewed scope (accepted trade-offs aside). It does not mean defect-free or fully tested."_
 2. **Summary of Changes Made & Why** *(mandatory on every run)*: Short bulleted list per repo stating **what changed** (with clickable file links) and **why it was made** (defect/bug class/requirement addressed). If no edits were made, state `"No code changes were made"` and the reason.
 3. **Remaining Findings, Trade-Offs & Deferred Items**: Every unfixed finding from **every** round (not only the last), with exact `file:line` and failure scenarios. If not `CONFIRMED_CLEAN`, recommend running `/review-loop` again.
 4. **Verification Honesty**: Separate exact checks that **ran and passed** from checks that **could not run** (and why).
