@@ -15,6 +15,7 @@
 ## B. API, Backend, Data & Concurrency
 *Load when touching: services, DB schemas/migrations, queues, caches, async/threaded code, public interfaces.*
 - Schema/API backwards compatibility and expand/contract safety for migrations (nullability, defaults, locks, rollback path).
+- Removed or replaced settings (env var, flag, config key): what happens on upgrade to installs that set a **non-default** value, and do the UI/clients that edit the new setting ship with it?
 - Transactions, partial-failure atomicity, idempotency on retries, and deterministic error propagation (no swallowed exceptions).
 - Concurrency/race hazards: TOCTOU, shared mutable state, deadlocks, missing timeouts/cancellation, unbounded memory/queue growth.
 - Resource cleanup (file handles, DB connections, sockets, temp dirs) on both success and exception paths.

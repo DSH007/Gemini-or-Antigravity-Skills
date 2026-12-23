@@ -33,7 +33,7 @@ Resolve scope from whatever the user specifies in the prompt **and** current cha
 | Requirement, spec, plan, or current chat context | `scoped` or `full-changes` | Put objective requirements only in `CONTRACT` (**strip author `CLAIM`s**) |
 | Ticket / Issue / PR ID (`PROJ-123`, `#456`) | `scoped` (`--ticket`) | Matches commit messages literally (case-insensitive) + related branch/files |
 | Branch name / comparison (`branch feat/x`, `main...feat/x`) | `scoped` (`--branch` / `--commit-range`) | Auto-detects default base branch; **review-only** if branch is not checked out |
-| Specific commit(s), author, time window, or last N commits | `scoped` (`--commit`, `--author`, `--since`/`--until`, `--last-commits`, `--grep`) | All selectors compose with AND; add `--include-working-tree` to include local edits |
+| Specific commit(s), author, time window, or last N commits | `scoped` (`--commit`, `--author`, `--since`/`--until`, `--last-commits`, `--grep`) | All selectors compose with AND (for "A **or** B", see scope-resolution section 1); add `--include-working-tree` to include local edits |
 | Entire codebase (`full code`, `entire repo`) | `full-repo` | Full repository inventory + raw-byte EOL/BOM/trailing-LF report |
 | Explicit `"review only"` / `"don't edit"` | Any mode above | Runs Round 1 read-only; skips fixes |
 
@@ -132,7 +132,7 @@ Re-read live files on disk for every finding, check it against the related docs 
 ### Step 3: Check Stop & Transition Gate (Per Repo)
 
 **`CONFIRMED_CLEAN` definition (applies everywhere in this skill)** — the latest **full** (non-delta) review meets ALL of:
-1. **0 unresolved `Critical`/`Required` findings from ANY round**, including unfixed `ACTIONABLE` items and any `TRADE_OFF` the user has not explicitly accepted. A later review not repeating a finding does not resolve it; only a verified fix, a documented `NOISE` refutation, or user acceptance does.
+1. **0 unresolved `Critical`/`Required` findings from ANY round**, including pre-existing or out-of-scope defects (these are `TRADE_OFF`s that need user acceptance), unfixed `ACTIONABLE` items and any `TRADE_OFF` the user has not explicitly accepted. A later review not repeating a finding does not resolve it; only a verified fix, a documented `NOISE` refutation, or user acceptance does.
 2. **No `CONTRACT_MISREAD`** in that review.
 3. **Secret check clean**: `sensitive_files_detected` is empty (or the user explicitly accepted every listed path) AND the reviewer's secret/hygiene audit found no exposed secret.
 4. **Git guard clean**: that repo's latest `git_guard.py verify` exited 0 (non-git targets exempt).
@@ -161,6 +161,9 @@ Re-read live files on disk for every finding, check it against the related docs 
 - **Hard rules (apply to both Main Caller edits and Fix Subagents)**:
   - The Hard Block above applies in full: **NEVER** stage, commit, or push. Leave all edits unstaged in the working tree.
   - Fix reconciled `ACTIONABLE` findings minimally, check for sibling bugs in the same file, preserve existing EOL/BOM/trailing-LF conventions, and run all available local offline checks/tests.
+  - **Edit only for `ACTIONABLE` findings.** Report `Consider`/`Nit` items instead of fixing them, unless the user asked for them or the same lines must change anyway.
+  - **Question the design before patching it**: if the defect sits in a mechanism the `CONTRACT` excludes or does not require (e.g., a cache the spec puts out of scope), compare removing it with repairing it. If removal would undo something the in-scope commits added on purpose, ask the user first and state the trade-off; if you cannot ask, make the smallest repair and report the alternative.
+  - **Leave no dead code behind**: if a fix makes a method, hook, wiring, or test pointless, remove it in the same fix, or list it as unfinished if removal is too broad. Do not add tests for a no-op. When replacing or deleting a test, keep coverage of every behavior that still applies.
   - Record **what changed and why** + exact verification results for the final report.
 - Run `git_guard.py verify` (stop work on any repo that exits non-zero), then increment `r += 1` and regenerate non-overlapping snapshots per repo state (see [references/scope-resolution.md](./references/scope-resolution.md)) before returning to Step 1.
 
@@ -169,7 +172,7 @@ Re-read live files on disk for every finding, check it against the related docs 
 Run `git_guard.py verify` one last time, then present a concise report with clickable file links (never stage, commit, or push):
 1. **Per-Repo Verdict Table**: Repo, Resolved Scope/Mode, Rounds Run, Final Verdict (`CONFIRMED_CLEAN` / `MAX_LOOPS_FINAL_REVIEW_FINDINGS` / `REVIEW_ONLY_FINDINGS` / `OPEN_FINDINGS` / `ERROR`), Risk Class, Models Used with calls per tier and `TIER-HIGH` used/budget (noting any fallbacks), Related Docs Used (or `none found`), Companion Skills/Personas Used (bundled vs global override).
 2. **Summary of Changes Made & Why** *(mandatory on every run)*: Short bulleted list per repo stating **what changed** (with clickable file links) and **why it was made** (defect/bug class/requirement addressed). If no edits were made, state `"No code changes were made"` and the reason.
-3. **Remaining Findings, Trade-Offs & Deferred Items**: Exact `file:line` and failure scenarios. If not `CONFIRMED_CLEAN`, recommend running `/review-loop` again.
+3. **Remaining Findings, Trade-Offs & Deferred Items**: Every unfixed finding from **every** round (not only the last), with exact `file:line` and failure scenarios. If not `CONFIRMED_CLEAN`, recommend running `/review-loop` again.
 4. **Verification Honesty**: Separate exact checks that **ran and passed** from checks that **could not run** (and why).
 5. **Commit / Push Policy Output**:
    - **Always state** the final `git_guard.py verify` result. If it exited 0, say that the loop ran no staging, commit, or push and the guard found no trace of any; otherwise report its exact output.

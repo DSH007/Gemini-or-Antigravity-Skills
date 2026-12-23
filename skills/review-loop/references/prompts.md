@@ -178,6 +178,8 @@ HARD RULES:
 - Do NOT run a check or script that may stage, commit, or push (e.g., release scripts, `npm version`, `lint-staged`); list it under checks NOT run.
 - Do NOT weaken tests, suppress linters, silence exceptions, or drop functionality to make checks pass.
 - Preserve existing repo line endings, BOM, and trailing-LF conventions.
+- Edit only for the findings listed below; report any other improvement instead of making it.
+- Do NOT remove a mechanism the in-scope commits added on purpose unless the finding says to. If your fix makes code, wiring, or tests pointless, remove them too, or report them if they are outside <TARGET SCOPE>.
 
 Reconciled ACTIONABLE findings to fix:
 <numbered list: ID | Severity | File:Line | Bug Class | Exact Requirement>

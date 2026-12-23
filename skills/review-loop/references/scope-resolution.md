@@ -21,6 +21,7 @@ Parse the user's request **and** active chat context before running `scripts/pre
 | Last N commits (`last 5 commits`) | `--mode scoped --last-commits <N>` | Limits to the N most recent matching commits in chronological order. |
 | Commit message pattern | `--mode scoped --grep "<regex>"` (repeatable) | Case-insensitive POSIX ERE match against commit messages. |
 | Combined filters (e.g., `"Alice's commits for PROJ-42 in last 7 days under src/auth/"`) | Combine flags: `--mode scoped --author "alice" --ticket "PROJ-42" --since "7 days ago" --target "src/auth"` | All selectors compose cleanly. Add `--include-working-tree` whenever uncommitted edits should be reviewed alongside the matched commits. |
+| Alternatives joined by "or" (e.g., `"commits mentioning PROJ-42 or by alice for PROJ-42"`) | If one selector already covers the others, use only that one (here `--ticket "PROJ-42"`). Otherwise list each selector's commits with read-only `git log` and pass the combined set as repeated `--commit "<sha>"` | **Never AND-combine "or" selectors**: that silently drops commits. State the matched commit count and any commit left out. |
 | Full codebase (`full code`, `entire repo`) | `--mode full-repo` | Full tracked + non-ignored untracked inventory (`file_list.txt`) + raw-byte EOL/BOM report. |
 | Review-only request (`"review only"`, `"don't edit"`) | Any mode above | Run Round 1 (and specialists) strictly read-only; skip fixes. |
 
