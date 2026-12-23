@@ -1,9 +1,9 @@
 ---
-name: review-loop
-description: Runs a bounded (max 10 loops), adversarial, hierarchical multi-repo review-and-fix loop using fresh-context specialist subagents, capability-based model-tier routing with live fallback, delta-first incremental checks with linked-code expansion, adjacent-code bug-class probes, and a full confirmation gate. Trigger whenever the user says "review loop" or invokes /review-loop.
+name: review-loop-antigravity
+description: Runs a bounded (max 10 loops), adversarial, hierarchical multi-repo review-and-fix loop using fresh-context specialist subagents, capability-based model-tier routing with live fallback, delta-first incremental checks with linked-code expansion, adjacent-code bug-class probes, and a full confirmation gate. Trigger whenever the user says "review loop antigravity" or invokes /review-loop-antigravity.
 ---
 
-# Review Loop (`/review-loop`)
+# Review Loop Antigravity (`/review-loop-antigravity`)
 
 Run an adversarial, evidence-backed review-and-fix loop across one or more repositories until a **clean full confirmation review** passes or `max_loops` (default and hard cap: **10**) is reached.
 
@@ -11,9 +11,9 @@ Run an adversarial, evidence-backed review-and-fix loop across one or more repos
 
 | User Request | Scope | Mode |
 |---|---|---|
-| `"review loop"` or `/review-loop` (no repo named) | **All** git repos in the active workspace with uncommitted **or** unpushed changes | Change-scoped (`full-changes` R1 → `delta` R2+ → `full-changes` confirmation) |
-| `/review-loop <repo-path-or-name>` | Only the named repo(s) | Change-scoped (same cadence) |
-| `/review-loop ... full code` (explicitly asks for entire repo) | Named repo(s), or all repos in workspace if none named | Full-codebase (`full-repo` R1 → `delta` R2+ → `full-repo` confirmation) |
+| `"review loop antigravity"` or `/review-loop-antigravity` (no repo named) | **All** git repos in the active workspace with uncommitted **or** unpushed changes | Change-scoped (`full-changes` R1 → `delta` R2+ → `full-changes` confirmation) |
+| `/review-loop-antigravity <repo-path-or-name>` | Only the named repo(s) | Change-scoped (same cadence) |
+| `/review-loop-antigravity ... full code` (explicitly asks for entire repo) | Named repo(s), or all repos in workspace if none named | Full-codebase (`full-repo` R1 → `delta` R2+ → `full-repo` confirmation) |
 
 ## Strict Commit & Push Policy
 
@@ -21,7 +21,7 @@ Run an adversarial, evidence-backed review-and-fix loop across one or more repos
 > **NEVER commit or push automatically by default under any condition.**
 >
 > - **Default behavior:** Leave all changes uncommitted in the working tree for user review.
-> - **If the user explicitly asks to review loop AND commit (e.g., "run review loop and commit"):**
+> - **If the user explicitly asks to run review-loop-antigravity AND commit (e.g., "run review loop antigravity and commit"):**
 >   - Commit **ONLY** if the **final verdict** (from the final full review) is **`CONFIRMED_CLEAN`** (0 Critical, 0 Required, and pre-commit secret scan passes).
 >   - **If the final verdict is NOT `CONFIRMED_CLEAN`:** **DO NOT commit**, irrespective of what the user asked. Explicitly tell the user to commit manually if they still want to, and **provide a ready-to-use suggested commit message** (conventional format summarizing the changes and noting that unresolved findings remain).
 > - **Push policy:** Only push if the user explicitly asked to push **AND** the final verdict is `CONFIRMED_CLEAN`. Never force-push.
@@ -51,7 +51,7 @@ Before starting Round 1, verify which companion skills are installed on the mach
 3. **Fresh context & no `CLAIM` leakage** — Every review pass spawns a **fresh** subagent (do not reuse an author or prior-round reviewer for an adversarial gate). Pass only `ARTIFACT` + `CONTRACT` + objective snapshot paths — **never** pass the author's persuasive rationale or `"why this is safe"` summary.
 4. **Pre-generate snapshots for read-only reviewers** — Built-in review personas (e.g., `code-reviewer`, `security-auditor`) may lack shell/directory-listing tools. Always run [scripts/prepare_review_snapshot.py](./scripts/prepare_review_snapshot.py) (or equivalent read-only capture) **before** invoking reviewers and pass the exact absolute paths of the generated files.
 5. **Verify live disk, not stale snapshots** — After any edit round, always regenerate a fresh snapshot before reviewing. Never re-run a reviewer against an unchanged artifact expecting a different answer.
-6. **Hard cap: `max_loops = 10` + final review-only full-diff pass** — Track `round` explicitly (`1..10`). If a repo is still not `CONFIRMED_CLEAN` when `round` reaches `max_loops (10)` (and Round 10 was not already a full confirmation review), run **one final full code-difference review loop** (`--mode full-changes`, or `--mode full-repo` in full-code mode) that is **REVIEW-ONLY (no fixes applied)**. Report all final remaining findings clearly and **suggest the user run `/review-loop` again** to resolve them.
+6. **Hard cap: `max_loops = 10` + final review-only full-diff pass** — Track `round` explicitly (`1..10`). If a repo is still not `CONFIRMED_CLEAN` when `round` reaches `max_loops (10)` (and Round 10 was not already a full confirmation review), run **one final full code-difference review loop** (`--mode full-changes`, or `--mode full-repo` in full-code mode) that is **REVIEW-ONLY (no fixes applied)**. Report all final remaining findings clearly and **suggest the user run `/review-loop-antigravity` again** to resolve them.
 7. **Capability-based model selection with live fallback** — Assign subagents to abstract tiers (`TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, `TIER-ORCH`) defined in [references/model-tiers-and-skills.md](./references/model-tiers-and-skills.md), **not** legacy hardcoded aliases like `pro`/`flash`. Resolve each tier dynamically against the currently available models, fall back gracefully on quota/availability limits (never silently hiding a downgrade), and refresh the model snapshot via web research if listed models disappear.
 
 ## Hierarchical Multi-Repo Flow
@@ -94,9 +94,9 @@ Avoid repeating expensive full-diff/full-repo reviews every round without sacrif
    - When a **delta** round returns **0 Critical and 0 Required** findings (and zero unresolved linked/blast-radius issues), **do NOT stop immediately**.
    - Run **one full confirmation review** (`--mode full-changes`, or `--mode full-repo` in full-code mode) using a **fresh `TIER-HIGH` adversarial skeptic** over the entire in-scope snapshot (including raw-byte EOL/BOM/trailing-LF report).
    - If the full confirmation review returns **CLEAN** → repo status is `CONFIRMED_CLEAN`!
-   - If the full confirmation review finds any `Critical` or `Required` issue → if `round < max_loops`, fix it, mark repo back to `NEEDS_DELTA`, and continue; if `round >= max_loops`, do **NOT** fix — mark `MAX_LOOPS_FINAL_REVIEW_FINDINGS`, report final findings, and suggest running `/review-loop` again.
+   - If the full confirmation review finds any `Critical` or `Required` issue → if `round < max_loops`, fix it, mark repo back to `NEEDS_DELTA`, and continue; if `round >= max_loops`, do **NOT** fix — mark `MAX_LOOPS_FINAL_REVIEW_FINDINGS`, report final findings, and suggest running `/review-loop-antigravity` again.
 4. **Max-Loop Reached (`round == max_loops = 10`)**:
-   - If any active repo is still not `CONFIRMED_CLEAN` (whether from a dirty delta, a clean delta awaiting full confirmation, or unverified fixes after Round 9), run **one final full code-difference review-only pass** (`--mode full-changes`, or `--mode full-repo` in full-code mode) with a fresh `TIER-HIGH` skeptic — **strictly NO fixes** — and report the final findings + suggest re-running `/review-loop`.
+   - If any active repo is still not `CONFIRMED_CLEAN` (whether from a dirty delta, a clean delta awaiting full confirmation, or unverified fixes after Round 9), run **one final full code-difference review-only pass** (`--mode full-changes`, or `--mode full-repo` in full-code mode) with a fresh `TIER-HIGH` skeptic — **strictly NO fixes** — and report the final findings + suggest re-running `/review-loop-antigravity`.
 5. **Per-repo exit in multi-repo runs**: Repos that reach `CONFIRMED_CLEAN` do **not** get re-reviewed in subsequent rounds unless another repo's fix touches a shared contract/cross-repo dependency.
 
 ## Step-by-Step Procedure
@@ -105,7 +105,7 @@ Avoid repeating expensive full-diff/full-repo reviews every round without sacrif
 
 1. Verify companion skills (warn user if any recommended plugin is missing).
 2. Resolve capability tiers (`TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, `TIER-ORCH`) against currently available models and quota per [references/model-tiers-and-skills.md](./references/model-tiers-and-skills.md). If any mapped model is missing/deprecated, run the web-research model refresh rule before proceeding.
-3. Choose a scratch directory outside the target repos (e.g., `<artifact_dir>/scratch/review-loop/r1`).
+3. Choose a scratch directory outside the target repos (e.g., `<artifact_dir>/scratch/review-loop-antigravity/r1`).
 4. Run the snapshot script (`TIER-FAST` / direct command):
    - Auto-discover workspace repos with uncommitted or unpushed changes:
      ```bash
@@ -151,8 +151,8 @@ For each repo:
 - **Has `ACTIONABLE` findings**:
   - If `r < max_loops (10)` → dispatch a **Per-Repo Fix Subagent** (Step 4).
   - If `r >= max_loops (10)`:
-    - If this round was **already** a full review (`full-changes` or `full-repo`) → mark `MAX_LOOPS_FINAL_REVIEW_FINDINGS`, apply **no fixes**, report final findings, and suggest running `/review-loop` again.
-    - If this round was a **`delta`** review → run **one final review-only full code-difference review** (`--mode full-changes`, or `--mode full-repo` in full-code mode, fresh `TIER-HIGH` skeptic, **NO fixes**). Report those final findings as `MAX_LOOPS_FINAL_REVIEW_FINDINGS` (or `CONFIRMED_CLEAN` if 0 Critical/Required) and suggest running `/review-loop` again if findings remain.
+    - If this round was **already** a full review (`full-changes` or `full-repo`) → mark `MAX_LOOPS_FINAL_REVIEW_FINDINGS`, apply **no fixes**, report final findings, and suggest running `/review-loop-antigravity` again.
+    - If this round was a **`delta`** review → run **one final review-only full code-difference review** (`--mode full-changes`, or `--mode full-repo` in full-code mode, fresh `TIER-HIGH` skeptic, **NO fixes**). Report those final findings as `MAX_LOOPS_FINAL_REVIEW_FINDINGS` (or `CONFIRMED_CLEAN` if 0 Critical/Required) and suggest running `/review-loop-antigravity` again if findings remain.
 - **Zero `ACTIONABLE` findings**:
   - If this round was a **`delta`** review → promote repo to `PENDING_FULL_CONFIRM` and run a **fresh full confirmation review** (`full-changes` or `full-repo`, **review-only** if `r >= max_loops`)!
   - If this round was a **`full-changes` or `full-repo`** review → mark repo **`CONFIRMED_CLEAN`**!
@@ -187,7 +187,7 @@ After all Fix subagents complete, increment `r += 1` and regenerate snapshots **
 Always report concisely with clickable `file://` links:
 1. **Per-repo summary table**: Repo, Scope/Mode, Rounds run, Final status (`CONFIRMED_CLEAN` / `MAX_LOOPS_FINAL_REVIEW_FINDINGS`), Models/tiers used (note any fallbacks or downgrades), Companion skills used/missing.
 2. **Resolved findings**: Key `Critical` / `Required` fixes made per round (including bug-class probes that caught issues in adjacent existing code).
-3. **Final remaining findings / accepted trade-offs / deferred items** (if not `CONFIRMED_CLEAN`, explicitly recommend running `/review-loop` again).
+3. **Final remaining findings / accepted trade-offs / deferred items** (if not `CONFIRMED_CLEAN`, explicitly recommend running `/review-loop-antigravity` again).
 4. **Verification honesty**: Exact checks that **ran and passed** vs checks that **could not run** (e.g., missing `mvn`, `npm`, `pwsh`, Docker daemon socket, Windows junction tests).
 5. **Commit/push status**:
    - Default: state explicitly that nothing was committed or pushed.

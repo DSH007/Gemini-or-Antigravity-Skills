@@ -86,7 +86,7 @@ git clone https://github.com/DSH007/Gemini-or-Antigravity-Skills.git
 cp -a Gemini-or-Antigravity-Skills/skills/devils-advocate-spec-implementation ~/.gemini/config/skills/
 ```
 
-**What IS bundled inside `skills/review-loop/`:**
+**What IS bundled inside `skills/review-loop-antigravity/`:**
 - `SKILL.md` — full orchestration rules, triggers, strict commit/push policy, delta→full confirmation cadence, max 10 loops + final review-only full-diff pass, hierarchical multi-repo flow
 - `references/reviewer-prompts.md` — standalone adversarial/coordinator/probe/cleanup/confirmation/fixer prompts
 - `references/model-tiers-and-skills.md` — this guide, dynamic model selection/fallback rules, & edge-case checklists

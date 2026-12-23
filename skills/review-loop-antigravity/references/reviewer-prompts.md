@@ -1,4 +1,4 @@
-# Review Loop Prompt Templates
+# Review Loop Antigravity Prompt Templates
 
 Use these templates verbatim where possible. Keep **author rationale (`CLAIM`) out** of reviewer prompts so fresh-context reviewers stay genuinely adversarial.
 
@@ -164,7 +164,7 @@ REPO: <absolute_repo_path>
 
 Strict boundaries:
 - Edit files ONLY inside <absolute_repo_path>. Never touch other repositories.
-- Do NOT commit or push under any condition. Leave changes in the working tree for the next review-loop verification pass.
+- Do NOT commit or push under any condition. Leave changes in the working tree for the next review-loop-antigravity verification pass.
 - Do NOT weaken tests, suppress linters, silence exceptions, or remove functionality to make checks pass.
 - Preserve existing line endings/BOM conventions (LF no BOM for .md/.py/.sh/.yaml/.json; CRLF + UTF-8 BOM for .ps1 where required by repo conventions). Ensure trailing newline on text files.
 

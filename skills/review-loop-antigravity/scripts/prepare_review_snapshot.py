@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only multi-repo snapshot generator for the review-loop skill.
+"""Read-only multi-repo snapshot generator for the review-loop-antigravity skill.
 
 Generates per-repo status, isolated repo_manifest.json, full-repo index
 (repo_file_list.txt), diff (uncommitted + unpushed or full-repo inventory),
@@ -1680,7 +1680,7 @@ def process_repo(
 
 def main() -> int:
     configure_console_encoding()
-    parser = argparse.ArgumentParser(description="Prepare read-only snapshots for review-loop.")
+    parser = argparse.ArgumentParser(description="Prepare read-only snapshots for review-loop-antigravity.")
     parser.add_argument("--workspace", help="Workspace directory to auto-discover git repositories")
     parser.add_argument("--repo", action="append", default=[], help="Explicit repo path (repeatable; combines with --workspace)")
     parser.add_argument("--mode", choices=("full-changes", "delta", "full-repo"), default="full-changes")
