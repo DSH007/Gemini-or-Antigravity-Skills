@@ -179,7 +179,7 @@ After all Fix subagents complete, increment `r += 1` and regenerate snapshots **
 
 - **Default (user did NOT ask to commit):** Do NOT commit or push. Leave working trees clean of temp files and ready for user review.
 - **User DID ask to commit:**
-  - If repo status is **`CONFIRMED_CLEAN`**: run pre-commit secret check (`git diff --staged`), stage intended files only, commit with a concise conventional message (and push only if explicitly requested).
+  - If repo status is **`CONFIRMED_CLEAN`**: stage intended non-sensitive files only (`git add -- <files>`), run pre-commit secret check (`git diff --staged --name-only` against sensitive patterns, verifying `sensitive_files_detected` is clean), commit with a concise conventional message (and push only if explicitly requested).
   - If repo status is **NOT `CONFIRMED_CLEAN`** (e.g., `MAX_LOOPS_FINAL_REVIEW_FINDINGS`, errored repo, or user-stopped early): **DO NOT commit** even though the user asked to. Inform the user that committing was skipped because the final review was not clean, tell them to commit manually if desired, and provide a **suggested commit message**.
 
 ## Final Report Format

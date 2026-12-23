@@ -13,7 +13,8 @@ Reusable Antigravity / Gemini skills for project scaffolding, workspace & enviro
 | `scaffold-doctor` | Diagnose scaffold drift, `.agents/` validity, `.gitignore`/secret hygiene, and broken entrypoints |
 | `improvement-plan-with-metrics` | Create improvement plans grounded in reproducible baselines, target metrics, and non-regression guardrails |
 | `devils-advocate-spec-implementation` | Implement plans strictly to spec with Devil's Advocate decision gates and traceability audits |
-| `review-loop-antigravity` | Bounded (max 10 loops) adversarial, hierarchical multi-repo review-and-fix loop with delta-first checks, bug-class probes, and full confirmation gates |
+| `review-loop` | Bounded (max 10 loops), self-contained, tool-agnostic adversarial review-and-fix loop with flexible scoping (changes, targets, chat/requirements, tickets, branches, authors, time windows, commit ranges, full repo), unified single-pass fresh reviewer by default, mandatory change summary, bundled MIT companion skills/personas (including `performance-optimization`), and a hard no-commit/no-push rule |
+| `review-loop-antigravity` | Antigravity-specific variant: bounded (max 10 loops) adversarial, hierarchical multi-repo review-and-fix loop with delta-first checks, bug-class probes, full confirmation gates, Antigravity model snapshot, and optional commit/push only when explicitly requested and `CONFIRMED_CLEAN` |
 
 ## Installing Globally
 
