@@ -18,6 +18,9 @@ ROUND: <round_number> / <max_loops>
 REVIEW MODE: <full-changes | scoped | delta | full-repo | full-confirmation | max-loop-final>
 SNAPSHOT DIR: <absolute_snapshot_dir_for_this_repo>
 PREVIOUS BUG CLASSES (empty on R1): <comma-separated classes, or "none">
+REVIEWER MODEL (set by Main Caller; do not upgrade): <tier> = <model>
+PROBE/SPECIALIST MODELS: TIER-FAST = <model>, TIER-BALANCED = <model>
+CONTRACT: <objective requirements, constraints, and out-of-scope items from the user request and related docs>
 
 Hard boundaries:
 - Inspect ONLY this repository inside SNAPSHOT DIR (never read parent `manifest.json` or other repos).
@@ -26,15 +29,15 @@ Hard boundaries:
 - Pass exact absolute snapshot file paths to leaf subagents (do not assume they have shell tools).
 - If a specialist persona (`code-reviewer`, `security-auditor`, `test-engineer`, `web-performance-auditor`) is not pre-registered in this runtime, spawn a fresh generic subagent and load `references/bundled/agent-skills/agents/<persona>.md`. (For `code-simplification`, load `references/bundled/agent-skills/skills/code-simplification/SKILL.md`; `research` uses a generic read-only subagent.)
 - HARD OVERRIDE: `review-loop`'s **NEVER stage/commit/push** block supersedes any git-write instructions inside any loaded bundled reference skill (such as `git-workflow-and-versioning` or `code-simplification`).
-- Resolve `TIER-*` models via `references/model-routing.md`.
+- Pass an explicit model on EVERY subagent call, using only the models listed above. Never omit it (that inherits an expensive session model) and never pick a higher tier yourself; if one seems needed, say so in your report. If a listed model is unavailable, stop and return `MODEL_UNAVAILABLE: <model>` so the Main Caller can apply its fallback rules.
 
 Workflow:
 1. Read `repo_manifest.json`, `status.txt`, `eol_bom_report.txt`, and `diff.txt` (or `delta.diff`).
-2. Default to **ONE fresh-context `TIER-HIGH` Unified Reviewer** (Template 2 on baseline/delta, Template 5 on full-confirmation / max-loop-final) covering correctness, edge cases, security/hygiene, linked-code breakage, and test gaps in a single pass — do NOT spawn 3–4 separate subagents to re-read the same diff.
+2. Default to **ONE fresh-context Unified Reviewer on REVIEWER MODEL** (Template 2 on baseline/delta, Template 5 on full-confirmation / max-loop-final) covering correctness, edge cases, security/hygiene, linked-code breakage, and test gaps in a single pass — do NOT spawn 3–4 separate subagents to re-read the same diff.
 3. Spawn a **separate** fresh subagent ONLY when warranted by risk/size:
-   - Delta mode AND (PREVIOUS BUG CLASSES non-empty OR shared contract/interface/config/build/CI modified): Linked-Code & Bug-Class Probe (Template 3; `TIER-BALANCED` for mechanical caller/grep probes, or `TIER-HIGH` for complex cross-file invariants) if not already folded into Template 2.
-   - Deep high-stakes auth/crypto/secrets/K8s/IaC changes or huge diffs: dedicated `security-auditor` (`TIER-HIGH`).
-   - User explicitly asks for a dedicated test-strategy, web-perf, or cleanup audit: `test-engineer` / `web-performance-auditor` / Simplification Lens (Template 4).
+   - Delta mode AND (PREVIOUS BUG CLASSES non-empty OR shared contract/interface/config/build/CI modified): Linked-Code & Bug-Class Probe (Template 3; `TIER-FAST` for a pure caller/grep probe, otherwise fold it into Template 2) if not already folded into Template 2.
+   - Deep high-stakes auth/crypto/secrets/K8s/IaC changes or huge diffs: dedicated `security-auditor` (`TIER-BALANCED`).
+   - User explicitly asks for a dedicated test-strategy, web-perf, or cleanup audit: `test-engineer` / `web-performance-auditor` (`TIER-BALANCED`) or Simplification Lens (Template 4, `TIER-FAST`).
 4. Deduplicate findings and verify every cited `file:line` exists on disk.
 5. Return ONE compact consolidated report:
    - REPO, ROUND, REVIEW MODE, MODELS USED (note any fallbacks)
@@ -45,7 +48,7 @@ Workflow:
 
 ---
 
-## 2. Adversarial Skeptic Reviewer (`TIER-HIGH`, Fresh Context)
+## 2. Adversarial Skeptic Reviewer (Baseline & Delta; `TIER-BALANCED`, Fresh Context)
 
 Paste verbatim. Pass ONLY objective `CONTRACT` + snapshot paths + relevant domain checklist excerpt (never author `CLAIM`).
 
@@ -62,7 +65,7 @@ Snapshot files (read live repo files for surrounding context as needed; do not a
 - Raw-byte EOL/BOM/trailing-LF report: <snapshot_dir>/eol_bom_report.txt
 
 CONTRACT / OBJECTIVE REQUIREMENTS:
-<objective user requirement, ticket/spec constraints, chat requirements without author claims, supported platforms, or "no regressions">
+<objective user requirement, ticket/spec constraints, requirements and constraints from related plan/tracking docs, out-of-scope items, supported platforms, or "no regressions"; never author claims>
 
 OPTIONAL DOMAIN CHECKLIST (only if applicable):
 <relevant section(s) from references/domain-checklists.md, or "none">
@@ -71,7 +74,7 @@ Universal attack vectors:
 1. Correctness & logic (off-by-one, wrong defaults, swallowed errors, partial failure, stale/inconsistent state, inverted conditions, race/concurrency bugs).
 2. Edge cases & boundaries (null/empty/missing inputs, huge/malformed inputs, unicode/special chars/spaces in paths, retries/idempotency, timeouts, resource leaks).
 3. Security & hygiene (secrets, auth/authz flaws, injection/escaping, unsafe path/symlink handling, overly broad permissions).
-4. Linked-code & contract breakage (callers, consumers, schemas, configs, env vars, CLI flags, docs/links, ignore/build rules).
+4. Requirement drift, linked-code & contract breakage (unmet or contradicted CONTRACT items, callers, consumers, schemas, configs, env vars, CLI flags, docs/links, ignore/build rules).
 5. Verification & raw-byte hygiene (encoding/EOL/BOM/trailing-LF regressions, missing regression tests, unverified assumptions).
 
 Output rules (issues-only, compact):
@@ -82,7 +85,7 @@ Output rules (issues-only, compact):
 
 ---
 
-## 3. Linked-Code & Existing-Code Bug-Class Probe (`TIER-BALANCED`, or `TIER-HIGH` for Complex Cross-File Invariants; Fresh Context)
+## 3. Linked-Code & Existing-Code Bug-Class Probe (Folded into Template 2 by Default; Separate Caller/Grep Probe `TIER-FAST`)
 
 Run on Round 2+ whenever the previous round found a `Critical`/`Required` defect OR a delta modifies a shared contract/interface/config.
 
@@ -106,7 +109,7 @@ Report ONLY concrete findings:
 
 ---
 
-## 4. Code Simplification Lens (`TIER-BALANCED` / `TIER-FAST`, Fresh Context)
+## 4. Code Simplification Lens (`TIER-FAST`, Fresh Context)
 
 Use only after correctness stabilizes or on >100-line refactors. Never bundle speculative refactors into a critical bugfix round.
 
@@ -123,14 +126,14 @@ Label Consider or Nit (Required only if dead/broken code or misleading logic har
 
 ---
 
-## 5. Full Confirmation Gate / Max-Loop Final Review-Only (`TIER-HIGH`, Fresh Context)
+## 5. Full Confirmation Gate / Max-Loop Final Review-Only (Final-Gate Tier per Risk Class & Budget, Fresh Context)
 
-Run **after** a clean delta round, **or** as the **one final review-only full pass** when `max_loops` (10) is reached without `CONFIRMED_CLEAN`. Must use a **brand-new** subagent with zero memory of prior rounds.
+Run **after** a clean delta round, after a clean `TIER-BALANCED` baseline on a `STANDARD`/`HIGH-RISK` repo, **or** as the **one final review-only full pass** when `max_loops` (10) is reached without `CONFIRMED_CLEAN`. Must use a **brand-new** subagent with zero memory of prior rounds.
 
 ```text
 FINAL FULL REVIEW (fresh-context adversarial gate; REVIEW-ONLY — do not apply edits).
 GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage, commit, push (including already-pending commits), stash, tag, reset, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Do not edit files.
-Run mode: <clean-delta confirmation | max-loop final full review>.
+Run mode: <clean-baseline confirmation | clean-delta confirmation | max-loop final full review>.
 Try ONE LAST TIME to catch anything missed across the ENTIRE in-scope artifact before final verdict.
 
 Inspect:
@@ -142,9 +145,10 @@ Inspect:
 - Sensitive files detected: <paths from repo_manifest.json, or "none">
 
 CONTRACT:
-<objective requirements, scope constraints, and applicable domain checklist excerpt>
+<objective requirements, constraints and out-of-scope items (including those from related docs), and applicable domain checklist excerpt>
 
 Check specifically for:
+- CONTRACT requirements that are unmet, only partly met, or contradicted
 - Later-round fixes that silently regressed an earlier fix
 - Cross-file inconsistencies between changed files and untouched callers/configs/tests/docs
 - Line-ending, BOM, trailing-LF, permission, or ignore-rule regressions (verify against eol_bom_report.txt)
@@ -158,9 +162,9 @@ End with: VERDICT: CLEAN (0 Critical, 0 Required, no exposed secrets) or VERDICT
 
 ---
 
-## 6. Per-Repo / Per-Directory Fix Subagent (2+ Repos or 2+ Independent Target Directories Only; `TIER-BALANCED`, or `TIER-HIGH` only for Subtle/Security/Stall Fixes)
+## 6. Per-Repo / Per-Directory Fix Subagent (2+ Repos or 2+ Independent Target Directories Only; `TIER-BALANCED`)
 
-Spawned ONLY by the Main Caller when `review-loop` runs across **2+ repositories or 2+ explicitly requested, independent target directories** *(disjoint roots with no shared files or cross-imports among the findings)* with `ACTIONABLE` findings. For single-repo runs (unless 2+ independent target directories were explicitly requested), the Main Caller applies fixes directly without spawning a subagent. Always pass an explicit `TIER-BALANCED` model (do not rely on `inherit`); escalate to `TIER-HIGH` only for subtle concurrency/security/root-cause/stall fixes. Only run when `round < max_loops` and target branch is safe to edit.
+Spawned ONLY by the Main Caller when `review-loop` runs across **2+ repositories or 2+ explicitly requested, independent target directories** *(disjoint roots with no shared files or cross-imports among the findings)* with `ACTIONABLE` findings. For single-repo runs (unless 2+ independent target directories were explicitly requested), the Main Caller applies fixes directly without spawning a subagent. Always pass an explicit `TIER-BALANCED` model (do not rely on `inherit`). For a stalled finding, run the read-only root-cause analysis first and give its result to this fixer. Only run when `round < max_loops` and target branch is safe to edit.
 
 ```text
 You are the Fix Subagent for ONE assigned scope only:

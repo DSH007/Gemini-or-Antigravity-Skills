@@ -1,60 +1,69 @@
-# Model Routing & Capability Tiers
+# Model Routing & Cost Control
 
-Load this reference once in **Step 0** to map subagent roles onto currently available models cleanly, minimize token/quota spend on mechanical steps, and preserve `TIER-HIGH` rigor on adversarial gates.
+Load this reference once in **Step 0**. Principle: **cheap models gather, balanced models review, a high-tier model only gives the final verdict** — and only when the risk justifies it.
 
-## 1. Abstract Capability Tiers (Vendor- & Tool-Agnostic)
+## 1. Tiers
 
-Never hardcode legacy aliases like `pro`, `flash`, or `flash_lite`. Route every subagent by capability tier:
-
-| Tier ID | Purpose | Selection Rule (Verify Live in Active Tool) |
+| Tier | Use | Selection rule (check the live model list) |
 |---|---|---|
-| **`TIER-HIGH`** | **Adversarial & Deep Reasoning** | Flagship / deepest reasoning model available on the active plan at highest practical thinking/effort level. |
-| **`TIER-BALANCED`** | **Standard Coding & Coordination** | Strong general coding model at medium effort/cost — faster and cheaper than `TIER-HIGH`. |
-| **`TIER-FAST`** | **Mechanical & Lightweight** | Lowest-latency, lowest-cost model for git/script orchestration, file discovery, and factual/doc lookups. |
-| **`TIER-ORCH`** | **Orchestrator (Optional)** | Paired planner + fast-executor mode when supported by the runtime; otherwise falls back to `TIER-BALANCED` (never unnecessarily `TIER-HIGH`). |
-| **`inherit`** | **Last-Resort Session Default** | Uses the parent session's active model **ONLY** when explicit per-subagent model selection is unavailable, restricted, or unsupported. **Never use `inherit` as a lazy default** — if the parent session runs on a `TIER-HIGH` model, `inherit` will silently waste `TIER-HIGH` tokens on routine/fast subagents. |
+| **`TIER-FAST`** | Lookups, doc digests, mechanical probes, comment/typo/formatting deltas | Cheapest small model, low effort |
+| **`TIER-BALANCED`** | **Default for every review**, coordination, and fixes | Mid-size general coding model, medium effort |
+| **`TIER-HIGH`** | Final verdict gate; stall root-cause analysis | Flagship model, **medium** effort (`high` effort only for `HIGH-RISK` repos) |
 
-## 2. Role-to-Tier Matrix
+- Within a tier, pick the **cheapest model that fits the rule**, not the strongest.
+- **Never use `xhigh`/`max` effort**, or a flagship model for a `FAST`/`BALANCED` role, unless the user asks for it.
+- Example only (Cursor, Dec 2026; verify against the live list): `FAST` = `claude-haiku-5-5-thinking-low`, `BALANCED` = `claude-sonnet-5-6-medium`, `HIGH` = `claude-opus-5-6-medium`. Newer or other-vendor equivalents are fine.
 
-| Role / Task | Subagent Role (Fallback: Generic Subagent) | Target Tier | Why |
+## 2. Risk Class & `TIER-HIGH` Budget
+
+The Main Caller classifies each repo in Step 0 from the snapshot, using what the change **does**, not how large it is. Re-check after every fix round: the class may rise, never drop. If unsure between two classes, use `STANDARD`.
+
+| Risk class | Applies when | Final verdict gate | `TIER-HIGH` budget per repo per run |
 |---|---|---|---|
-| Repo discovery, scope parsing & snapshot script execution | Main caller / `self` | `TIER-FAST` | Deterministic CLI/JSON work (lowest token cost) |
-| Official docs / API / spec verification | `research` | `TIER-FAST` | Fast read-only lookup (never `TIER-HIGH` or `inherit`) |
-| Per-Repo Review Coordinator (2+ repos only) | Full-capability coordinator (nested delegation) | `TIER-ORCH` or `TIER-BALANCED` | Spawns leaf reviewers & deduplicates findings (never `TIER-HIGH`) |
-| **Adversarial Skeptic Reviewer** | `code-reviewer` | **`TIER-HIGH`** | Highest leverage for subtle logic, edge-case & invariant bugs |
-| **Linked-Code & Bug-Class Probe** | `code-reviewer` / `research` | `TIER-BALANCED` (or **`TIER-HIGH`** for complex cross-file invariants) | Folded into unified `TIER-HIGH` reviewer by default; separate mechanical caller probes use `TIER-BALANCED` |
-| **Security & Hardening Audit** | `security-auditor` | **`TIER-HIGH`** | Threat boundaries, injection, auth/CORS, secrets, infra (escalated only) |
-| **Full Confirmation Gate / Max-Loop Final Review** | `code-reviewer` | **`TIER-HIGH`** | Independent final full-scope adversarial gate |
-| Test coverage gap review | `test-engineer` | `TIER-BALANCED` or `TIER-FAST` | Structured test-gap spotting (never `TIER-HIGH`) |
-| Web / frontend performance review | `web-performance-auditor` | `TIER-BALANCED` | Core Web Vitals, rendering, bundle & network checks |
-| Code cleanup / simplification lens | `code-reviewer` | `TIER-FAST` or `TIER-BALANCED` | Readability & dead-code scan after correctness stabilizes |
-| Fixes — single repo (default, unless 2+ independent target dirs explicitly requested) | **Main Caller directly** (no subagent) | *(Main session)* | Reuses existing context; zero subagent re-hydration overhead |
-| Fix Subagent (2+ repos or 2+ independent target dirs, routine edits) | Editing subagent (`self`) | `TIER-BALANCED` | Accurate scoped edits + offline verification (never `TIER-HIGH` or `inherit`) |
-| **Fix Subagent (2+ repos or 2+ independent target dirs, concurrency/security/root-cause/stall)** | Editing subagent (`self`) | **`TIER-HIGH`** | Prevents oscillating or band-aid patches on high-risk defects |
-| **Stall / Oscillation Root-Cause Analysis (read-only)** | `debugging-and-error-recovery` | **`TIER-HIGH`** | Isolates root cause before Main Caller applies the verified fix |
+| **`LOW`** | No runtime or agent behavior changes: docs, comments, formatting, renames without callers, tests only | `TIER-BALANCED` | **0** |
+| **`STANDARD`** | Everything else, including prompts, skills, and agent instructions | `TIER-HIGH`, once | **1** |
+| **`HIGH-RISK`** | Auth, crypto, secrets, payments, PII, concurrency, data migration or deletion, deploy/infra, breaking public API | `TIER-HIGH` | **2** |
 
-## 3. Live Selection, Auto-Refresh & Fallback Rules
+Budget rules:
+1. **The final gate runs only after a `TIER-BALANCED` review is clean**, so the expensive model never spends a pass on defects a cheaper one can find.
+2. If the `TIER-HIGH` gate finds `ACTIONABLE` defects: fix → `TIER-BALANCED` delta → full confirmation again. That repeat uses `TIER-HIGH` only if budget remains; otherwise `TIER-BALANCED`. The gate is then satisfied, because `TIER-HIGH` already reviewed the full scope once.
+3. The max-loop final pass uses `TIER-HIGH` only if budget remains **and** no `Critical`/`Required` finding is still open; otherwise `TIER-BALANCED`. With a known open defect the repo cannot end clean, so a high-tier verdict adds nothing.
+4. A stalled finding (Step 2) allows **one** extra `TIER-HIGH` root-cause analysis per repo, for any class.
+5. If a `TIER-HIGH` gate turns out to be a `CONTRACT_MISREAD`, it does not satisfy the gate. Allow **one** replacement `TIER-HIGH` call per repo with the clarified `CONTRACT`.
+6. Anything beyond this needs the user's approval. Only an explicit request about models, tiers, or budget overrides this section (e.g., "use only cheap models" or a named model). General wording such as "be thorough" does not.
 
-1. **Inspect live availability**: Check the models actually exposed by your active runtime (CLI model list, subagent tool schema, or IDE model picker). Respect any explicit model requested by the user.
-2. **Explicitly select the target tier (never over-provision or accidentally inherit `TIER-HIGH`)**:
-   - Always pass an explicit model argument matching the role's target tier (`TIER-FAST`, `TIER-BALANCED`, `TIER-HIGH`) whenever the runtime supports per-subagent model selection.
-   - Reserve `TIER-HIGH` strictly for the bolded high-leverage roles above. Do **not** assign `TIER-HIGH` to coordinators, routine fixers, research lookups, test-gap scans, or simplification lenses.
-   - Do **not** omit the model parameter (`inherit`) on non-`TIER-HIGH` subagents when the runtime supports explicit model selection — doing so causes subagents to inherit a `TIER-HIGH` parent model unnecessarily.
-3. **Pick first eligible model per tier**: Choose the strongest eligible model in the target tier under the user's active plan/quota.
-4. **Web-research refresh when models change**: If a previously expected model is missing or deprecated, check your active tool/vendor's official model docs via web search and map current models onto `TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, and `TIER-ORCH` for the session. Note the resolved mapping in the final report (do not silently edit unrelated skill files unless explicitly updating the skill repo).
-5. **Usage-limit / error fallback chain**:
-   - On quota exhaustion, rate limit, plan restriction, or model-not-found error:
-     1. Try the **next available model in the same tier** (e.g., another flagship model or lower effort within `TIER-HIGH`).
-     2. If the entire tier is unavailable, fall back to the nearest eligible explicit tier without accidentally inheriting `TIER-HIGH`:
-        - `TIER-HIGH` → `TIER-BALANCED` → `TIER-FAST`
-        - `TIER-BALANCED` → `TIER-FAST`
-        - `TIER-FAST` → `TIER-BALANCED` (never jump straight to `inherit` when `TIER-BALANCED` is available)
-     3. Only omit the model override (`inherit`) when the runtime does not support per-subagent model selection or no explicit tier model is available.
-   - **Mandatory transparency**: Whenever ANY role falls back to a different tier or `inherit` (especially a `TIER-HIGH` downgrade or a non-`TIER-HIGH` role falling back to `inherit`), **explicitly report the fallback and reason** in the final summary. Never silently downgrade or silently over-provision.
+## 3. Role-to-Tier Matrix
 
-## 4. Orchestration Capability Fallback (Runtime Portability)
+| Role | Subagent (fallback: generic) | Tier |
+|---|---|---|
+| Scope parsing, snapshots, reconciliation, single-repo fixes | Main Caller, no subagent | *(session model)* |
+| Related-docs digest (only when there are many docs), API/spec lookup | `research` | `TIER-FAST` |
+| Baseline review (Round 1), any risk class | `code-reviewer` | `TIER-BALANCED` |
+| Delta review | `code-reviewer` | `TIER-BALANCED`; `TIER-FAST` if the delta only touches comments, typos, or formatting and no probe is folded in. Wording changes in prompts, skills, or agent instructions change behavior, so they are `TIER-BALANCED` |
+| Bug-class probe | Folded into the delta review by default; separate only for a pure caller/grep search | Folded: `TIER-BALANCED`; separate: `TIER-FAST` |
+| Per-repo coordinator (2+ repos) | Nested-capable agent | `TIER-BALANCED` |
+| `security-auditor`, `test-engineer`, `web-performance-auditor` (only when escalated) | Same name | `TIER-BALANCED` |
+| Simplification lens | `code-reviewer` | `TIER-FAST` |
+| Fix Subagent (2+ repos or 2+ independent target dirs) | Editing agent | `TIER-BALANCED` |
+| **Final verdict gate** (full confirmation or max-loop final) | `code-reviewer` | **Per risk class and budget (section 2)** |
+| **Stall root-cause analysis** (read-only) | `debugging-and-error-recovery` | **`TIER-HIGH`**, once per repo |
 
-Different agentic tools expose different delegation capabilities. Pick the highest tier your runtime supports:
+## 4. Dispatch Rules
+
+1. **Always pass an explicit model on every subagent call.** Omitting it inherits the session model, which is often a flagship. This also applies to pre-registered agents such as `code-reviewer`. If a tool says to set a model only when the user asks, invoking `/review-loop` is that request.
+2. **Before each spawn, state one line**: `Dispatch: <role> | <risk class> | <tier> | <model> | HIGH used <n>/<budget>` (use `risk pending` for Step 0 lookups). If the tier does not match section 3, fix it before spawning.
+3. **Model unavailable** (quota, plan, not found): try another model in the same tier first, then:
+   - `TIER-HIGH` → `TIER-BALANCED`
+   - `TIER-FAST` → `TIER-BALANCED`
+   - `TIER-BALANCED` → for reviews, ask the user (if you cannot ask, use `TIER-FAST` and report it); for other roles, `TIER-FAST`
+   - **Never fall back to `TIER-HIGH`** without the user's approval.
+4. **`inherit` is a last resort**, only when the runtime has no per-subagent model selection.
+5. **If the live list has no obvious match for a tier**, check the vendor's model docs once and note the mapping in the report.
+6. **Report every fallback**, plus the count of calls per tier. Never silently downgrade the final gate or upgrade any other role.
+
+## 5. Orchestration Capability Fallback (Runtime Portability)
+
+Different agentic tools expose different delegation capabilities. Pick the first option your runtime supports:
 
 1. **Nested subagents available (preferred for 2+ repos)**: Main Caller → Per-Repo Coordinator → Fresh Leaf Specialists.
 2. **Flat subagents only (no nested delegation)**: Main Caller directly spawns fresh, isolated Per-Repo Leaf Specialists (passing each repo's isolated snapshot dir — never mixing repos in one subagent context) and notes `"flat orchestration"` in the final report.
