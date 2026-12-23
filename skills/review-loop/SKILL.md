@@ -1,21 +1,25 @@
 ---
 name: review-loop
-description: Runs a bounded (max 10 loops), adversarial, fresh-context multi-repo review-and-fix loop scoped flexibly by uncommitted/unpushed changes, targets, requirements, chat context, ticket ID, branch, author, time window, commit range, or full codebase. Never commits or pushes. Uses capability-tier model routing, delta-first rounds with linked-code and bug-class probes, and a full confirmation gate. Trigger whenever the user says "review loop" or invokes /review-loop.
+description: Runs a bounded (max 10 loops), adversarial, fresh-context multi-repo review-and-fix loop scoped flexibly by uncommitted/unpushed changes, targets, requirements, chat context, ticket ID, branch, author, time window, commit range, or full codebase. Never stages, commits, or pushes. Uses capability-tier model routing, delta-first rounds with linked-code and bug-class probes, and a full confirmation gate. Trigger whenever the user says "review loop" or invokes /review-loop.
 ---
 
 # Review Loop (`/review-loop`)
 
 Run an adversarial, evidence-backed, fresh-context review-and-fix loop across one or more repositories until a **clean full confirmation review** passes (`CONFIRMED_CLEAN`) or `max_loops` (hard cap: **10**) is reached.
 
-## Hard Block: NEVER Commit or Push
+## Hard Block: NEVER Stage, Commit, or Push
 
 > [!CAUTION]
-> **NEVER EVER run `git commit`, `git push`, `git add` (staging for commit), `git tag`, or history-rewriting commands (`rebase`, `amend`, `reset`) under ANY condition — even if the user explicitly asks to commit or push.**
+> **NEVER stage, commit, or push anything, for ANY reason — even if the user explicitly asks during the loop. This includes commits that were already pending (unpushed) before the loop started.**
 >
-> - Leave all edits uncommitted in the working tree for the user to inspect and commit manually.
+> - **Only read-only git is allowed** (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `blame`, `merge-base`, and similar). Anything that changes the index, commits, refs, stash, checked-out branch, or a remote is blocked. Examples: `add` (including `-N`/`-p`), `rm`, `mv`, `commit`, `push`, `stash`, `tag`, `reset`, `restore`, `checkout`, `switch`, `merge`, `rebase`, `cherry-pick`, `revert`, `apply --index`/`--cached`, `am`, `pull`, `bisect`, `update-index`, `update-ref`.
+> - **No indirect routes**: the block also covers wrappers and aliases (e.g., `anvgit`), `gh`/`glab`, IDE or MCP git tools, hosting APIs, and any script, hook, test, or release command that stages, commits, or pushes (e.g., `npm version`, `lint-staged`, release scripts). If a check might do this, do not run it; list it as not run.
+> - **Leave the index exactly as found**: never stage new edits, and never unstage or restage what the user already staged.
+> - **Applies to every agent** (Main Caller, coordinators, reviewers, specialists, fixers) and overrides any bundled or global skill, persona, or rule. Put this block in every subagent prompt (see [references/prompts.md](./references/prompts.md)).
+> - **Verified, not assumed**: `scripts/git_guard.py` records a baseline in Step 0 and must pass after every subagent batch, after every fix round, and before the final report. On any non-zero exit: stop work on that repo, mark it `ERROR`, and report the exact output. NEVER try to undo it (no `reset`, no force-push) and never re-record the baseline.
 > - **If the user explicitly asks to commit (or push) code:**
->   - **If final verdict is `CONFIRMED_CLEAN`** (0 Critical, 0 Required, secret scan clean): provide **ONLY a suggested commit message** (conventional format; per-repo in multi-repo runs). Do **NOT** execute commit or push.
->   - **If final verdict is NOT `CONFIRMED_CLEAN`** (findings remain, max-loops reached dirty, errored repo, or stopped early): provide the **final verdict only** — do **NOT** commit, do **NOT** push, and do **NOT** provide a commit message.
+>   - **If final verdict is `CONFIRMED_CLEAN`** (every condition of the Step 3 definition holds): provide **ONLY a suggested commit message** (conventional format; per-repo in multi-repo runs). Do **NOT** stage, commit, or push.
+>   - **If final verdict is NOT `CONFIRMED_CLEAN`** (findings or unaccepted Critical/Required trade-offs remain, max-loops reached dirty, errored repo, or stopped early): provide the **final verdict only** — do **NOT** stage, commit, or push, and do **NOT** provide a commit message.
 
 ## Flexible Scope & Triggers
 
@@ -31,7 +35,7 @@ Resolve scope from whatever the user specifies in the prompt **and** current cha
 | Branch name / comparison (`branch feat/x`, `main...feat/x`) | `scoped` (`--branch` / `--commit-range`) | Auto-detects default base branch; **review-only** if branch is not checked out |
 | Specific commit(s), author, time window, or last N commits | `scoped` (`--commit`, `--author`, `--since`/`--until`, `--last-commits`, `--grep`) | All selectors compose with AND; add `--include-working-tree` to include local edits |
 | Entire codebase (`full code`, `entire repo`) | `full-repo` | Full repository inventory + raw-byte EOL/BOM/trailing-LF report |
-| Explicit `"review only"` / `"don't edit"` | Any mode above | Runs Round 1 read-only; skips Fix Subagents |
+| Explicit `"review only"` / `"don't edit"` | Any mode above | Runs Round 1 read-only; skips fixes |
 
 ## Non-Negotiable Architecture & Token-Optimization Rules
 
@@ -39,19 +43,19 @@ Resolve scope from whatever the user specifies in the prompt **and** current cha
 2. **Optimize token cost structurally (not by weakening rigor)**:
    - **One unified fresh reviewer per repo/round by default**: Do NOT spawn 3–4 separate subagents (`code-reviewer`, `security-auditor`, `test-engineer`) to re-read the exact same diff in the same iteration — that multiplies context/token cost 3–4× with heavy overlap. Use **one** fresh `TIER-HIGH` unified reviewer (Prompt 2) covering adversarial correctness, edge cases, security/hygiene, linked-code breakage, and test gaps in one pass.
    - **Parallel subagents are for multi-repo / multi-objective isolation**: When **2+ repos or distinct objectives** are in scope, spawn one isolated parallel loop agent per repo/objective (Coordinator, Prompt 1, or flat isolated per-repo subagents if nested delegation is unavailable; see [references/model-routing.md](./references/model-routing.md)).
-   - **Escalate to separate specialists ONLY when warranted**: Spawn a dedicated `security-auditor`, `test-engineer`, `web-performance-auditor`, `bug-class probe` (Prompt 3), or `code-simplification` subagent ONLY when high-stakes risk, huge diffs, or explicit user request justifies a separate deep-dive pass.
+   - **Escalate to separate specialists ONLY when warranted**: Spawn a dedicated `security-auditor`, `test-engineer`, `web-performance-auditor`, or `code-simplification` subagent ONLY when high-stakes risk, huge diffs, or explicit user request justifies a separate deep-dive pass. The bug-class probe (Prompt 3) is not optional escalation: it is **mandatory** on Round 2+ when a Step 1 trigger fires.
    - **Progressive disclosure & deterministic snapshots**: Load `references/*.md` on demand, inject ONLY matching section(s) of [references/domain-checklists.md](./references/domain-checklists.md), and let [scripts/prepare_review_snapshot.py](./scripts/prepare_review_snapshot.py) handle git discovery, filtering, redaction, delta hashing, and raw-byte EOL/BOM audits (0 LLM tokens).
    - **Delta-first Round 2+ & per-repo early exit**: Round 2+ reviews ONLY `delta.diff` + triggered linked callers/bug-class probes; repos reaching `CONFIRMED_CLEAN` immediately exit the loop.
-   - **Capability-tier model routing**: Use abstract tiers (`TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, `TIER-ORCH`, `inherit`) per [references/model-routing.md](./references/model-routing.md); never silently downgrade `TIER-HIGH`.
-3. **Read-only reviewers; Main Caller owns fixes** — Coordinators and reviewers NEVER edit target repos. After reconciling findings on live disk, ONLY the Main Caller dispatches isolated Per-Repo Fix Subagents.
+   - **Capability-tier model routing (no unnecessary high-tier usage or inheritance)**: Use abstract tiers (`TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, `TIER-ORCH`, `inherit`) per [references/model-routing.md](./references/model-routing.md). Always pass an explicit model matching the target tier when the runtime supports it — do **not** use `TIER-HIGH` for routine/mechanical roles, do **not** rely on `inherit` (which silently inherits a parent `TIER-HIGH` model), and never silently downgrade `TIER-HIGH` on adversarial gates.
+3. **Read-only reviewers; Main Caller owns fixes** — Coordinators and reviewers NEVER edit target repos. After reconciling findings on live disk, the Main Caller applies fixes **directly** for single-repo runs (reusing existing context to save tokens, even when a diff touches multiple folders), and dispatches isolated parallel Fix Subagents **only** when 2+ repositories or 2+ explicitly requested, independent target directories are in scope.
 4. **Live disk truth & pre-generated snapshots** — Always run `prepare_review_snapshot.py` before reviewing and after every edit round; pass exact absolute snapshot paths (read-only personas may lack shell tools). Check exit codes and `repos_errored` (never treat errored repos as clean), and flag `sensitive_files_detected` immediately (never dump secret contents).
-5. **Hard cap `max_loops = 10` + final review-only full pass** — Track `round` (`1..10`). If any repo is still not `CONFIRMED_CLEAN` at `round == 10` (and Round 10 was not already a full review), run **one final full-scope review-only pass** (fresh `TIER-HIGH` skeptic, **NO fixes**), report remaining findings, and recommend running `/review-loop` again.
+5. **Hard cap `max_loops = 10` + final review-only full pass** — Track `round` (`1..10`). If any repo is still not `CONFIRMED_CLEAN` at `round == 10` (and Round 10 was not already a full review, or was one with an unresolved `CONTRACT_MISREAD`), run **one final full-scope review-only pass** (fresh `TIER-HIGH` skeptic, **NO fixes**), report remaining findings, and recommend running `/review-loop` again.
 6. **Self-contained companion skills & personas** — All companion skills, personas, and shared checklists are bundled under `./references/bundled/` (indexed in [references/bundled-skills.md](./references/bundled-skills.md)); no external plugins are required.
 
 ## Orchestration Flow
 
 ```text
-Step 0: Parse Scope & Objective CONTRACT → Resolve Model Tiers → Run prepare_review_snapshot.py (R1)
+Step 0: Parse Scope & Objective CONTRACT → Resolve Model Tiers → Run prepare_review_snapshot.py (R1) → git_guard.py record
   │
   ▼
 Step 1: Dispatch Fresh-Context Review (Round r)
@@ -59,18 +63,19 @@ Step 1: Dispatch Fresh-Context Review (Round r)
   └─ 2+ repos / objectives (parallel): Per-Repo Loop Agent / Coordinator (Prompt 1) → own fresh review per round
   │
   ▼
-Step 2: Main Caller Reconciles Findings Against Live Disk (CONTRACT_MISREAD / ACTIONABLE / TRADE_OFF / NOISE)
+Step 2: git_guard.py verify → Main Caller Reconciles Findings Against Live Disk (CONTRACT_MISREAD / ACTIONABLE / TRADE_OFF / NOISE)
   │
   ▼
 Step 3: Transition Gate (per repo)
-  ├─ ACTIONABLE & r < 10 ──────────────► Step 4: Isolated Per-Repo Fix Subagent (Prompt 6, NEVER commits)
+  ├─ ACTIONABLE & r < 10 ──────────────► Step 4: Apply Fixes (Main Caller directly by default; isolated Fix Subagent Prompt 6 ONLY for 2+ repos or 2+ independent target dirs; NEVER stages/commits/pushes) → git_guard.py verify
   │                                              └─ r += 1 → Regenerate delta snapshot → back to Step 1
   ├─ 0 ACTIONABLE on delta ────────────► Promote to PENDING_FULL_CONFIRM → Regenerate full-scope snapshot → Step 1 (Prompt 5)
-  ├─ 0 ACTIONABLE on full review ──────► CONFIRMED_CLEAN (repo exits loop)
-  └─ r == 10 & not CONFIRMED_CLEAN ────► Final review-only full pass (if R10 was delta) → MAX_LOOPS_FINAL_REVIEW_FINDINGS
+  ├─ 0 ACTIONABLE but CONTRACT_MISREAD ─► Clarify CONTRACT → r += 1 → re-run the same review (never mark clean)
+  ├─ 0 ACTIONABLE on full review ──────► CONFIRMED_CLEAN only if the Step 3 definition holds (repo exits loop); else ask user / OPEN_FINDINGS
+  └─ r == 10 & not CONFIRMED_CLEAN ────► Final review-only full pass (if R10 was delta or a misread) → CONFIRMED_CLEAN or MAX_LOOPS_FINAL_REVIEW_FINDINGS
   │
   ▼
-Step 5: Final Report (Summary of Changes & Why + Verdict; NO commit/push — commit message ONLY if requested & CONFIRMED_CLEAN)
+Step 5: git_guard.py verify → Final Report (Summary of Changes & Why + Verdict; NO stage/commit/push — commit message ONLY if requested & CONFIRMED_CLEAN)
 ```
 
 ## Step-by-Step Procedure
@@ -79,7 +84,7 @@ Step 5: Final Report (Summary of Changes & Why + Verdict; NO commit/push — com
 
 1. **Resolve scope & objective `CONTRACT`** using [references/scope-resolution.md](./references/scope-resolution.md): map prompt targets/requirements/chat context/ticket/branch/author/time/commit-range into exact snapshot flags, stripping any author rationale (`CLAIM`). Note review-only constraints (e.g., non-checked-out branch or explicit `"review only"`).
 2. **Resolve capability tiers** (`TIER-HIGH`, `TIER-BALANCED`, `TIER-FAST`, `TIER-ORCH`) against live available models per [references/model-routing.md](./references/model-routing.md) (running web-research refresh if expected models disappeared).
-3. **Run snapshot script** into a scratch directory outside target repos (e.g., `<scratch_dir>/review-loop/r1`):
+3. **Run snapshot script** into `<scratch_dir>/r1`, where `<scratch_dir>` is a **new directory for every run**, outside all target repos (e.g., `<os_temp>/review-loop/<timestamp>`):
    ```bash
    python3 "<skill_dir>/scripts/prepare_review_snapshot.py" \
      --workspace "<workspace_dir>" \
@@ -87,7 +92,13 @@ Step 5: Final Report (Summary of Changes & Why + Verdict; NO commit/push — com
      --out-dir "<scratch_dir>/r1"
    ```
    *(Use `--repo "<path>"` for explicit repo(s); use `py -3` or `python` on Windows; see [references/scope-resolution.md](./references/scope-resolution.md) for non-git targets.)*
-4. **Inspect `manifest.json` & exit code**: report `repos_errored` immediately (never treat as clean), flag `sensitive_files_detected`, and exit cleanly if no repos matched and none errored.
+4. **Inspect `manifest.json` & exit code**: report `repos_errored` immediately (never treat as clean), flag `sensitive_files_detected`, relay every `warnings` entry (top-level and per repo; e.g., dirty submodules or nested git repos whose contents are NOT in the snapshot — add `--repo` for them if in scope), and exit cleanly if no repos matched and none errored.
+5. **Record the git baseline** for every included git repo, before any subagent or edit (skip only for non-git targets). Use one state file per repo, including repos that join later, and verify every one at each checkpoint:
+   ```bash
+   python3 "<skill_dir>/scripts/git_guard.py" record --state "<scratch_dir>/git_guard_<repo_id>.json" --repo "<repo_path>"
+   # Later checks: exit 0 = unchanged, 1 = violation, 2 = could not check (treat as ERROR, never as clean)
+   python3 "<skill_dir>/scripts/git_guard.py" verify --state "<scratch_dir>/git_guard_<repo_id>.json"
+   ```
 
 ### Step 1: Dispatch Fresh-Context Review (Round `r`)
 
@@ -99,51 +110,63 @@ Use the templates in [references/prompts.md](./references/prompts.md) and inject
   - Spawn conditional specialists ONLY when touched files warrant them (`security-auditor`, `test-engineer`, `web-performance-auditor`, `code-simplification`, `research`, or `devils-advocate-spec-implementation` criteria in `CONTRACT`).
 - **Delta (`r >= 2`, after fixes)**:
   - Pass `repo_manifest.json` (`delta_files`), `delta.diff`, and updated `eol_bom_report.txt`.
-  - **Mandatory expansion & bug-class probe (Prompt 3, `TIER-HIGH`)** whenever Round `r-1` had `Critical`/`Required` findings OR any delta file alters a public signature, shared helper, config/env key, schema, build/CI/deploy script, or ignore rule — hunt linked callers AND adjacent existing code for the same bug class(es).
+  - **Mandatory expansion & bug-class probe (Prompt 3; folded into this round's unified `TIER-HIGH` reviewer by appending Prompt 3's body to Prompt 2, or spawned separately at `TIER-BALANCED` for mechanical caller/grep probes and `TIER-HIGH` for complex cross-file invariants)** whenever Round `r-1` had `Critical`/`Required` findings OR any delta file alters a public signature, shared helper, config/env key, schema, build/CI/deploy script, or ignore rule — hunt linked callers AND adjacent existing code for the same bug class(es).
 
 ### Step 2: Reconcile Findings on Live Disk (Main Caller)
 
+Run `git_guard.py verify` once the review subagents return; stop work on any repo that exits non-zero.
+
 Re-read live files on disk for every finding and classify in strict precedence order:
-1. **`CONTRACT_MISREAD`** — Missing invariant in provided `CONTRACT`; clarify contract for next round (no unnecessary edits).
+1. **`CONTRACT_MISREAD`** — Missing invariant in provided `CONTRACT`; clarify the contract and re-run the review with it (no unnecessary edits). The misread review never counts as a clean pass.
 2. **`ACTIONABLE`** — Verified real `Critical` or `Required` defect requiring a fix.
-3. **`TRADE_OFF`** — Real issue whose fix cost exceeds risk or is out of scope; record explicitly for the user.
+3. **`TRADE_OFF`** — Real issue whose fix cost exceeds risk or is out of scope; record explicitly for the user. A `Critical`/`Required` trade-off stays **unresolved** until the user explicitly accepts it; if the user declines, reclassify it as `ACTIONABLE`.
 4. **`NOISE`** — False positive contradicted by live code/specs; document exact `file:line` refutation.
 
 **Health checks:**
-- **Oscillation / stall**: Same `ACTIONABLE` finding reappears across **2 consecutive rounds** → stop retrying the same patch; escalate to `debugging-and-error-recovery` root-cause analysis at `TIER-HIGH` (or ask the user).
+- **Oscillation / stall**: Same `ACTIONABLE` finding reappears across **2 consecutive rounds** → stop retrying the same patch; escalate to a read-only `TIER-HIGH` `debugging-and-error-recovery` root-cause analysis (or ask the user), then apply the verified fix.
 - **Doubt theater**: 2+ rounds produce substantive findings with **0 `ACTIONABLE`** → pause and verify you are not dismissing real bugs.
 
 ### Step 3: Check Stop & Transition Gate (Per Repo)
+
+**`CONFIRMED_CLEAN` definition (applies everywhere in this skill)** — the latest **full** (non-delta) review meets ALL of:
+1. **0 unresolved `Critical`/`Required` findings**, counting any `Critical`/`Required` `TRADE_OFF` the user has not explicitly accepted.
+2. **No `CONTRACT_MISREAD`** in that review.
+3. **Secret check clean**: `sensitive_files_detected` is empty (or the user explicitly accepted every listed path) AND the reviewer's secret/hygiene audit found no exposed secret.
+4. **Git guard clean**: that repo's latest `git_guard.py verify` exited 0 (non-git targets exempt).
 
 - **Has `ACTIONABLE` findings**:
   - If **review-only mode** (explicit `"review only"` or non-checked-out target branch/range) → mark **`REVIEW_ONLY_FINDINGS`** (**no fixes**), report findings cleanly, and stop.
   - If `r < 10` (editable) → proceed to **Step 4**.
   - If `r == 10`:
-    - Already a full review → mark `MAX_LOOPS_FINAL_REVIEW_FINDINGS` (**no fixes**), report findings, suggest running `/review-loop` again.
-    - Was a `delta` review → run **one final review-only full pass** (Prompt 5, fresh `TIER-HIGH` skeptic, **NO fixes**), mark `CONFIRMED_CLEAN` if 0 Critical/Required else `MAX_LOOPS_FINAL_REVIEW_FINDINGS` and suggest running `/review-loop` again.
-- **Zero `ACTIONABLE` findings**:
+    - Already a full review (without `CONTRACT_MISREAD`) → mark `MAX_LOOPS_FINAL_REVIEW_FINDINGS` (**no fixes**), report findings, suggest running `/review-loop` again.
+    - Was a `delta` review, or a full review with an unresolved `CONTRACT_MISREAD` → run **one final review-only full pass** (Prompt 5, fresh `TIER-HIGH` skeptic, **NO fixes**; with clarified `CONTRACT` if needed), mark `CONFIRMED_CLEAN` if the definition above holds, else `MAX_LOOPS_FINAL_REVIEW_FINDINGS` and suggest running `/review-loop` again.
+- **Zero `ACTIONABLE` findings, but at least one `CONTRACT_MISREAD`** → do NOT promote or mark clean. Clarify `CONTRACT`, increment `r`, and re-run the same review type with a fresh reviewer; at `r == 10`, run the one final review-only full pass with the clarified `CONTRACT` instead.
+- **Zero `ACTIONABLE` and zero `CONTRACT_MISREAD` findings**:
   - Was a **`delta`** review → promote to `PENDING_FULL_CONFIRM` and run a **fresh `TIER-HIGH` Full Confirmation Gate** (Prompt 5; for `scoped` baselines pass `--include-working-tree` so fixes are included; review-only if `r >= 10`).
-  - Was a **full** review (`full-changes`, `scoped`, or `full-repo`) → mark **`CONFIRMED_CLEAN`**!
+  - Was a **full** review (`full-changes`, `scoped`, or `full-repo`) → mark **`CONFIRMED_CLEAN`** if the definition above holds. Otherwise (unaccepted `Critical`/`Required` `TRADE_OFF`, or secret check not clean) ask the user to accept or fix each open item; if any stays open, mark **`OPEN_FINDINGS`** and stop.
 
 > [!TIP]
 > **Optional cross-model check (interactive sessions only)**: Before finalizing high-stakes changes (security, auth, migrations, infra), you may offer an optional cross-model second opinion. Never invoke external CLIs without explicit user confirmation.
 
-### Step 4: Dispatch Per-Repo Fix Subagents (`r < 10` Only)
+### Step 4: Apply Fixes (`r < 10` Only)
 
-For each repo with `ACTIONABLE` findings, launch one isolated Fix Subagent (Prompt 6, `TIER-BALANCED`, or `TIER-HIGH` for security/concurrency/root-cause fixes):
-- Scoped strictly to that single repo; **HARD BLOCK against committing, pushing, staging, rewriting history, or switching branches**.
-- Fixes reconciled `ACTIONABLE` findings minimally, checks for sibling bugs in the same file, runs all available local offline checks, and reports **what changed and why** + exact verification results.
-- Increment `r += 1` and regenerate non-overlapping snapshots per repo state (see [references/scope-resolution.md](./references/scope-resolution.md)) before returning to Step 1.
+- **Single repo (default — including single-repo diffs touching multiple subfolders, unless the user explicitly requested 2+ independent target directories)**: The **Main Caller applies reconciled `ACTIONABLE` fixes directly on disk** (no Fix Subagent). Because the Main Caller already holds the conversation and reconciliation context, editing directly avoids re-hydrating context and significantly reduces token usage.
+- **2+ repositories, or 2+ explicitly requested, independent target directories** *(independent = disjoint target roots with no shared files or cross-imports among the findings)*: For each independent repo or target directory with `ACTIONABLE` findings, launch one isolated Fix Subagent (Prompt 6, `TIER-BALANCED` — escalate to `TIER-HIGH` only for subtle concurrency/security/root-cause/stall fixes) scoped strictly to that single repo/directory. Any finding requiring edits to a shared file outside a fixer's assigned directory is returned to the Main Caller to apply sequentially.
+- **Hard rules (apply to both Main Caller edits and Fix Subagents)**:
+  - The Hard Block above applies in full: **NEVER** stage, commit, or push. Leave all edits unstaged in the working tree.
+  - Fix reconciled `ACTIONABLE` findings minimally, check for sibling bugs in the same file, preserve existing EOL/BOM/trailing-LF conventions, and run all available local offline checks/tests.
+  - Record **what changed and why** + exact verification results for the final report.
+- Run `git_guard.py verify` (stop work on any repo that exits non-zero), then increment `r += 1` and regenerate non-overlapping snapshots per repo state (see [references/scope-resolution.md](./references/scope-resolution.md)) before returning to Step 1.
 
 ### Step 5: Final Report & Commit-Request Gate
 
-Always present a concise report with clickable file links (never commit or push):
-1. **Per-Repo Verdict Table**: Repo, Resolved Scope/Mode, Rounds Run, Final Verdict (`CONFIRMED_CLEAN` / `MAX_LOOPS_FINAL_REVIEW_FINDINGS` / `REVIEW_ONLY_FINDINGS` / `ERROR`), Models/Tiers Used (explicitly noting any fallbacks/downgrades or orchestration fallbacks), Companion Skills/Personas Used (bundled vs global override).
+Run `git_guard.py verify` one last time, then present a concise report with clickable file links (never stage, commit, or push):
+1. **Per-Repo Verdict Table**: Repo, Resolved Scope/Mode, Rounds Run, Final Verdict (`CONFIRMED_CLEAN` / `MAX_LOOPS_FINAL_REVIEW_FINDINGS` / `REVIEW_ONLY_FINDINGS` / `OPEN_FINDINGS` / `ERROR`), Models/Tiers Used (explicitly noting any fallbacks/downgrades or orchestration fallbacks), Companion Skills/Personas Used (bundled vs global override).
 2. **Summary of Changes Made & Why** *(mandatory on every run)*: Short bulleted list per repo stating **what changed** (with clickable file links) and **why it was made** (defect/bug class/requirement addressed). If no edits were made, state `"No code changes were made"` and the reason.
 3. **Remaining Findings, Trade-Offs & Deferred Items**: Exact `file:line` and failure scenarios. If not `CONFIRMED_CLEAN`, recommend running `/review-loop` again.
 4. **Verification Honesty**: Separate exact checks that **ran and passed** from checks that **could not run** (and why).
 5. **Commit / Push Policy Output**:
-   - **Always state** that nothing was committed or pushed (working tree left ready for user review).
+   - **Always state** the final `git_guard.py verify` result. If it exited 0, say that the loop ran no staging, commit, or push and the guard found no trace of any; otherwise report its exact output.
    - **If the user explicitly asked to commit/push**:
      - Final verdict **`CONFIRMED_CLEAN`** (per repo) → provide **ONLY a ready-to-use conventional commit message** for that clean repo.
      - Final verdict **NOT `CONFIRMED_CLEAN`** → provide the **final verdict only** (do **NOT** provide a commit message).
@@ -155,4 +178,5 @@ Always present a concise report with clickable file links (never commit or push)
 - [references/prompts.md](./references/prompts.md) — Compact, stack-agnostic prompt templates (Coordinator, Skeptic, Probe, Simplifier, Confirmation/Final, Fixer).
 - [references/domain-checklists.md](./references/domain-checklists.md) — Opt-in domain edge-case checklists (Security, API/Data, Web/UI, Cross-Platform/Shell, Containers/IaC, Hygiene).
 - [references/bundled-skills.md](./references/bundled-skills.md) — Self-contained companion skills, personas, shared checklists, and MIT attribution under `./references/bundled/`.
-- [scripts/prepare_review_snapshot.py](./scripts/prepare_review_snapshot.py) — Cross-platform stdlib-only snapshot & scope generator (Python 3.8+).
+- [scripts/prepare_review_snapshot.py](./scripts/prepare_review_snapshot.py) — Cross-platform stdlib-only snapshot & scope generator (Python 3.8+; read-only git allowlist).
+- [scripts/git_guard.py](./scripts/git_guard.py) — Records and verifies HEAD, index, refs, and reflogs to detect any staging, commit, or push during the loop.

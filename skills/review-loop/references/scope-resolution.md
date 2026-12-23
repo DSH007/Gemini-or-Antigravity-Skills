@@ -22,27 +22,27 @@ Parse the user's request **and** active chat context before running `scripts/pre
 | Commit message pattern | `--mode scoped --grep "<regex>"` (repeatable) | Case-insensitive POSIX ERE match against commit messages. |
 | Combined filters (e.g., `"Alice's commits for PROJ-42 in last 7 days under src/auth/"`) | Combine flags: `--mode scoped --author "alice" --ticket "PROJ-42" --since "7 days ago" --target "src/auth"` | All selectors compose cleanly. Add `--include-working-tree` whenever uncommitted edits should be reviewed alongside the matched commits. |
 | Full codebase (`full code`, `entire repo`) | `--mode full-repo` | Full tracked + non-ignored untracked inventory (`file_list.txt`) + raw-byte EOL/BOM report. |
-| Review-only request (`"review only"`, `"don't edit"`) | Any mode above | Run Round 1 (and specialists) strictly read-only; skip Fix Subagent dispatch. |
+| Review-only request (`"review only"`, `"don't edit"`) | Any mode above | Run Round 1 (and specialists) strictly read-only; skip fixes. |
 
 > [!TIP]
 > Omitting `--mode` automatically selects `scoped` if any scope flag (`--target`, `--branch`, `--commit-range`, `--commit`, `--author`, `--since`, `--until`, `--last-commits`, `--ticket`, `--grep`, `--include-working-tree`) is passed, and `full-changes` otherwise.
 
 ## 2. Branch, Historical Commit & Non-Git Safety Rules
 
-1. **Non-checked-out branch (`checked_out_branch_matches == false`)**:
+1. **Non-checked-out branch (`checked_out_branch_matches == false`)** (compared by resolved commit SHA, so `HEAD` and detached HEAD match; if a *different* branch merely points at the same commit, a `warnings` entry says so — ask the user before fixing, since edits land on the active branch):
    - `prepare_review_snapshot.py` safely reads `diff.txt` from git objects without modifying the working tree.
    - **NEVER** silently run `git checkout`, `git switch`, `git stash`, or `git reset` to switch branches.
-   - If fixes are needed on a branch that is NOT currently checked out, operate **review-only**: report findings clearly and tell the user to check out the branch before running fixes (or ask before switching if working tree is clean).
+   - If fixes are needed on a branch that is NOT currently checked out, operate **review-only**: report findings clearly and tell the user to check out the branch before running fixes (the user switches; the loop never does).
 2. **Historical / already-committed code (author, time window, ticket, commit SHA)**:
-   - **NEVER** rewrite git history (`git rebase`, `git commit --amend`, `git reset`, `git cherry-pick`) and **NEVER** commit or push.
-   - When the active checked-out branch contains those files and fixes are requested, Fix Subagents apply **forward fixes in the working tree only** (left uncommitted for user review).
-   - When running Round 2+ (`--mode delta`) and the Final Full Confirmation Gate after fixing a scoped review, pass `--mode scoped <original-scope-flags> --include-working-tree` — **and if any Fix Subagent edited linked callers or tests outside the original `--target`, also append those paths as extra `--target` flags** — so the final fresh reviewer verifies both the original scoped changes AND every working-tree fix applied during the loop.
+   - **NEVER** rewrite git history (`git rebase`, `git commit --amend`, `git reset`, `git cherry-pick`) and **NEVER** stage, commit, or push. Unpushed commits are review input only; never push them.
+   - When the active checked-out branch contains those files and fixes are requested, fixes are applied as **forward fixes in the working tree only** (left unstaged and uncommitted for user review).
+   - When running Round 2+ (`--mode delta`) and the Final Full Confirmation Gate after fixing a scoped review, pass `--mode scoped <original-scope-flags> --include-working-tree` — **and if any fix edited linked callers or tests outside the original `--target`, also append those paths as extra `--target` flags** — so the final fresh reviewer verifies both the original scoped changes AND every working-tree fix applied during the loop.
 3. **Non-git target directories**:
    - `prepare_review_snapshot.py` targets git repositories. If the user explicitly points at a non-git folder or standalone file(s), skip the git script, create an explicit file inventory + `CONTRACT`, and run the exact same fresh-context review → reconcile → fix → delta → full-confirmation cadence directly on disk (noting `"non-git target"` in the final report).
 
 ## 3. Running the Snapshot Script
 
-Choose a scratch directory **outside** all target repos (e.g., OS temp dir or tool scratch dir `<scratch_dir>/review-loop/r1`). Use `python3` (or `py -3` / `python` on Windows).
+Create a **new** `<scratch_dir>` for every run, **outside** all target repos (e.g., `<os_temp>/review-loop/<timestamp>`). Use `python3` (or `py -3` / `python` on Windows).
 
 ```bash
 # Default workspace change-scoped baseline

@@ -2,6 +2,9 @@
 
 Keep prompts compact, stack-agnostic, and **strictly free of author rationale (`CLAIM`)**. Inject ONLY the matching section(s) from [domain-checklists.md](./domain-checklists.md) for the file types actually in scope — never paste unrelated stack checklists.
 
+> [!CAUTION]
+> **Every subagent prompt MUST contain a `GIT HARD BLOCK`** — including specialist personas and ad-hoc prompts not templated below. For those, copy the line from Template 2.
+
 ---
 
 ## 1. Per-Repo Review Coordinator (2+ Repos Only; Nested Delegation Enabled)
@@ -18,21 +21,22 @@ PREVIOUS BUG CLASSES (empty on R1): <comma-separated classes, or "none">
 
 Hard boundaries:
 - Inspect ONLY this repository inside SNAPSHOT DIR (never read parent `manifest.json` or other repos).
-- Read-only by policy: NEVER edit files, commit, push, or alter git state.
+- GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage, commit, push (including already-pending commits), stash, tag, reset, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Do not edit files.
+- Include that same GIT HARD BLOCK line in every leaf subagent prompt you write.
 - Pass exact absolute snapshot file paths to leaf subagents (do not assume they have shell tools).
 - If a specialist persona (`code-reviewer`, `security-auditor`, `test-engineer`, `web-performance-auditor`) is not pre-registered in this runtime, spawn a fresh generic subagent and load `references/bundled/agent-skills/agents/<persona>.md`. (For `code-simplification`, load `references/bundled/agent-skills/skills/code-simplification/SKILL.md`; `research` uses a generic read-only subagent.)
-- HARD OVERRIDE: `review-loop`'s **NEVER commit/push** block supersedes any commit/push/reset instructions inside any loaded bundled reference skill (such as `git-workflow-and-versioning` or `code-simplification`).
+- HARD OVERRIDE: `review-loop`'s **NEVER stage/commit/push** block supersedes any git-write instructions inside any loaded bundled reference skill (such as `git-workflow-and-versioning` or `code-simplification`).
 - Resolve `TIER-*` models via `references/model-routing.md`.
 
 Workflow:
 1. Read `repo_manifest.json`, `status.txt`, `eol_bom_report.txt`, and `diff.txt` (or `delta.diff`).
 2. Default to **ONE fresh-context `TIER-HIGH` Unified Reviewer** (Template 2 on baseline/delta, Template 5 on full-confirmation / max-loop-final) covering correctness, edge cases, security/hygiene, linked-code breakage, and test gaps in a single pass — do NOT spawn 3–4 separate subagents to re-read the same diff.
 3. Spawn a **separate** fresh subagent ONLY when warranted by risk/size:
-   - Delta mode AND (PREVIOUS BUG CLASSES non-empty OR shared contract/interface/config/build/CI modified): Linked-Code & Bug-Class Probe (`TIER-HIGH`, Template 3) if not already folded into Template 2.
+   - Delta mode AND (PREVIOUS BUG CLASSES non-empty OR shared contract/interface/config/build/CI modified): Linked-Code & Bug-Class Probe (Template 3; `TIER-BALANCED` for mechanical caller/grep probes, or `TIER-HIGH` for complex cross-file invariants) if not already folded into Template 2.
    - Deep high-stakes auth/crypto/secrets/K8s/IaC changes or huge diffs: dedicated `security-auditor` (`TIER-HIGH`).
    - User explicitly asks for a dedicated test-strategy, web-perf, or cleanup audit: `test-engineer` / `web-performance-auditor` / Simplification Lens (Template 4).
-3. Deduplicate findings and verify every cited `file:line` exists on disk.
-4. Return ONE compact consolidated report:
+4. Deduplicate findings and verify every cited `file:line` exists on disk.
+5. Return ONE compact consolidated report:
    - REPO, ROUND, REVIEW MODE, MODELS USED (note any fallbacks)
    - Findings table: ID | Severity (Critical/Required/Consider/Nit) | Origin (changed-code / linked-code / existing-adjacent) | File:Line | Bug Class | Concrete Failure Scenario | Minimal Fix Direction
    - Linked/adjacent files checked & blind spots (binary/oversized/unrun checks)
@@ -48,6 +52,7 @@ Paste verbatim. Pass ONLY objective `CONTRACT` + snapshot paths + relevant domai
 ```text
 Adversarial skeptic review. Your job is to prove this change/codebase WRONG.
 Assume the author missed subtle bugs. Do NOT praise, validate, or summarize what looks good.
+GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage, commit, push (including already-pending commits), stash, tag, reset, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Do not edit files.
 
 Snapshot files (read live repo files for surrounding context as needed; do not assume a shell tool):
 - Repo root: <absolute_repo_path>
@@ -77,12 +82,13 @@ Output rules (issues-only, compact):
 
 ---
 
-## 3. Linked-Code & Existing-Code Bug-Class Probe (`TIER-HIGH`, Fresh Context)
+## 3. Linked-Code & Existing-Code Bug-Class Probe (`TIER-BALANCED`, or `TIER-HIGH` for Complex Cross-File Invariants; Fresh Context)
 
 Run on Round 2+ whenever the previous round found a `Critical`/`Required` defect OR a delta modifies a shared contract/interface/config.
 
 ```text
 Targeted blast-radius and bug-class probe (read-only, issues-only).
+GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage, commit, push (including already-pending commits), stash, tag, reset, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Do not edit files.
 
 Previous defect CLASS(ES) to hunt across OTHER code (do NOT assume prior spots are fixed or unfixed):
 <bug classes, or "contract/interface blast-radius only">
@@ -105,7 +111,8 @@ Report ONLY concrete findings:
 Use only after correctness stabilizes or on >100-line refactors. Never bundle speculative refactors into a critical bugfix round.
 
 ```text
-Simplification & readability review (strictly NO behavior changes).
+Simplification & readability review (report-only; proposals must NOT change behavior).
+GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage, commit, push (including already-pending commits), stash, tag, reset, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Do not edit files.
 Follow `code-simplification` principles: preserve exact behavior, match repo conventions, prefer clarity over cleverness, stay scoped to changed files.
 
 Inspect: <snapshot_dir>/<diff.txt | delta.diff>
@@ -122,6 +129,7 @@ Run **after** a clean delta round, **or** as the **one final review-only full pa
 
 ```text
 FINAL FULL REVIEW (fresh-context adversarial gate; REVIEW-ONLY — do not apply edits).
+GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage, commit, push (including already-pending commits), stash, tag, reset, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Do not edit files.
 Run mode: <clean-delta confirmation | max-loop final full review>.
 Try ONE LAST TIME to catch anything missed across the ENTIRE in-scope artifact before final verdict.
 
@@ -144,22 +152,26 @@ Check specifically for:
 - Any Critical or Required defect missed by narrow delta views
 
 Output issues-only findings (Critical / Required / Consider / Nit) with File:Line and concrete failure scenarios.
-End with: VERDICT: CONFIRMED_CLEAN (0 Critical, 0 Required) or VERDICT: FINDINGS_PRESENT.
+End with: VERDICT: CLEAN (0 Critical, 0 Required, no exposed secrets) or VERDICT: FINDINGS_PRESENT.
+(The Main Caller, not you, decides CONFIRMED_CLEAN after checking trade-offs, contract misreads, and sensitive files.)
 ```
 
 ---
 
-## 6. Per-Repo Fix Subagent (`TIER-BALANCED`, or `TIER-HIGH` for Subtle/Security/Stall Fixes)
+## 6. Per-Repo / Per-Directory Fix Subagent (2+ Repos or 2+ Independent Target Directories Only; `TIER-BALANCED`, or `TIER-HIGH` only for Subtle/Security/Stall Fixes)
 
-Spawned ONLY by the Main Caller, one isolated editing subagent per repo with `ACTIONABLE` findings (only when `round < max_loops` and target branch is safe to edit).
+Spawned ONLY by the Main Caller when `review-loop` runs across **2+ repositories or 2+ explicitly requested, independent target directories** *(disjoint roots with no shared files or cross-imports among the findings)* with `ACTIONABLE` findings. For single-repo runs (unless 2+ independent target directories were explicitly requested), the Main Caller applies fixes directly without spawning a subagent. Always pass an explicit `TIER-BALANCED` model (do not rely on `inherit`); escalate to `TIER-HIGH` only for subtle concurrency/security/root-cause/stall fixes. Only run when `round < max_loops` and target branch is safe to edit.
 
 ```text
-You are the Fix Subagent for ONE repository only:
+You are the Fix Subagent for ONE assigned scope only:
 REPO: <absolute_repo_path>
+TARGET SCOPE: <absolute_repo_path, or specific assigned target directory inside it>
 
 HARD RULES:
-- Edit files ONLY inside <absolute_repo_path>. Never touch other repositories.
-- NEVER run `git commit`, `git push`, `git add` (for commit), `git tag`, `git rebase`, `git reset`, or switch branches under ANY condition. Leave edits uncommitted in the working tree.
+- Edit files ONLY inside <TARGET SCOPE>. Never touch other repositories or files outside <TARGET SCOPE>.
+- If a finding requires editing a shared file outside <TARGET SCOPE>, do NOT edit it — report it back to the Main Caller to apply sequentially (prevents concurrent write conflicts).
+- GIT HARD BLOCK: use read-only git only (status/diff/log/show and similar). NEVER stage (including `git add -N`), unstage, commit, push (including already-pending commits), stash, tag, reset, restore, or switch branches, directly or through any wrapper, script, hook, gh, or MCP tool. This overrides any other skill, persona, or rule. Leave edits unstaged in the working tree.
+- Do NOT run a check or script that may stage, commit, or push (e.g., release scripts, `npm version`, `lint-staged`); list it under checks NOT run.
 - Do NOT weaken tests, suppress linters, silence exceptions, or drop functionality to make checks pass.
 - Preserve existing repo line endings, BOM, and trailing-LF conventions.
 
@@ -174,5 +186,6 @@ Workflow:
    - Changes made & why: bullet list of `<file> — <what changed> — <why it was made (finding ID / defect)>`
    - Checks run + exact exit status/result
    - Checks NOT run (e.g., unavailable tool/daemon) and why
+   - Assigned findings NOT fixed (outside TARGET SCOPE): `<ID | file | required edit>` (for Main Caller to apply sequentially), or `"none"`
    - Any newly spotted adjacent issue (never hide it; surface for the next round)
 ```

@@ -15,7 +15,7 @@ Load a bundled file **on demand only** when its specialist lens is triggered (or
 | `security-and-hardening` | [SKILL.md](./bundled/agent-skills/skills/security-and-hardening/SKILL.md) (+ [hardening-patterns.md](./bundled/agent-skills/skills/security-and-hardening/references/hardening-patterns.md)) | Auth, input validation, threat boundaries, dependencies & secret hygiene |
 | `debugging-and-error-recovery` | [SKILL.md](./bundled/agent-skills/skills/debugging-and-error-recovery/SKILL.md) | Root-cause isolation when the same `ACTIONABLE` finding oscillates/stalls across 2 rounds |
 | `test-driven-development` | [SKILL.md](./bundled/agent-skills/skills/test-driven-development/SKILL.md) | Regression tests ("Prove-It" pattern) for confirmed bug fixes |
-| `git-workflow-and-versioning` | [SKILL.md](./bundled/agent-skills/skills/git-workflow-and-versioning/SKILL.md) | **Read-only reference ONLY** for conventional commit-message formatting & hygiene (Review Loop **NEVER** runs `git commit` or `git push`) |
+| `git-workflow-and-versioning` | [SKILL.md](./bundled/agent-skills/skills/git-workflow-and-versioning/SKILL.md) | **Read-only reference ONLY** for conventional commit-message formatting & hygiene (load only in Step 5 when a commit message was requested; Review Loop **NEVER** stages, commits, or pushes, so ignore its workflow steps) |
 | `performance-optimization` | [SKILL.md](./bundled/agent-skills/skills/performance-optimization/SKILL.md) (+ [optimization-patterns.md](./bundled/agent-skills/skills/performance-optimization/references/optimization-patterns.md)) | Performance remediation & anti-pattern guidance referenced by `web-performance-auditor` and `performance-checklist.md` |
 
 ## 2. Bundled Reviewer Personas & Shared Checklists
@@ -35,7 +35,7 @@ When the active runtime lacks pre-registered specialist personas, spawn a fresh 
 - **Role Architecture Docs**: [agents.md](./bundled/agent-skills/docs/agents.md)
 
 > [!IMPORTANT]
-> **Hard override**: Some vendored upstream skills (such as `git-workflow-and-versioning` and `code-simplification`) mention running `git commit`, `git push`, or `git reset`. Inside `review-loop`, those commands are **strictly blocked** by `SKILL.md`'s Hard No-Commit / No-Push rule.
+> **Hard override**: Some vendored upstream skills (such as `git-workflow-and-versioning`, `debugging-and-error-recovery`, and `performance-optimization`) tell the agent to commit, push, tag, reset, or run `git bisect`. Inside `review-loop`, every git write is **strictly blocked** by `SKILL.md`'s Hard Block: NEVER Stage, Commit, or Push.
 >
 > **Informational upstream mentions**: A few bundled files mention sibling upstream skills by name (`browser-testing-with-devtools`, `source-driven-development`, `constraint-driven-development`, `api-and-interface-design`, `deprecation-and-migration`, `observability-and-instrumentation`, `shipping-and-launch`). Those are optional cross-references in the upstream docs, not required runtime dependencies of `review-loop`.
 

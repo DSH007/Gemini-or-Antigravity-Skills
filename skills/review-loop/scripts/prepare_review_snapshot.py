@@ -50,16 +50,32 @@ SENSITIVE_EXACT = {
     ".npmrc",
     ".netrc",
     ".pypirc",
+    ".git-credentials",
+    ".pgpass",
+    ".my.cnf",
+    ".dockercfg",
+    ".s3cfg",
+    ".boto",
+    ".vault-token",
+    ".terraformrc",
     "kubeconfig",
     "credentials.json",
+    "application_default_credentials.json",
+    "client_secret.json",
     "secrets.json",
     "secrets.yaml",
     "secrets.yml",
     "service-account.json",
+    "service_account.json",
 }
 SENSITIVE_PATH_SUFFIXES = (
     "/.aws/credentials",
     "/.docker/config.json",
+    "/.kube/config",
+    "/.config/gh/hosts.yml",
+    "/.cargo/credentials",
+    "/.cargo/credentials.toml",
+    "/.gem/credentials",
 )
 SENSITIVE_SUFFIXES = (
     ".pem",
@@ -71,23 +87,35 @@ SENSITIVE_SUFFIXES = (
     ".tfstate",
     ".tfstate.backup",
     ".tfvars",
+    ".tfvars.json",
+    ".p8",
+    ".kubeconfig",
     ".kdbx",
     ".ovpn",
     ".ppk",
     ".age",
     ".gpg",
 )
+SENSITIVE_ENV_PREFIXES = (".env.", ".env-", ".env_", ".envrc")
+ENV_TEMPLATE_RE = re.compile(r"^\.env(?:rc)?[._-](?:example|sample|template)\Z")
+SSH_KEY_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+KUBECONFIG_RE = re.compile(r"^(?:kubeconfig[-_][^.]+|(?:.*[-_.])?kubeconfig(?:[-_.].*)?\.(?:ya?ml|json|conf))\Z")
+BACKUP_SUFFIXES = (".bak", ".backup", ".old", ".orig", ".save", "~")
 DEFAULT_MAX_BLOB_BYTES = 512 * 1024
 DEFAULT_MAX_DIFF_BYTES = 2 * 1024 * 1024
 DEFAULT_MAX_REPO_FILES = 5000
 DEFAULT_MAX_EOL_BOM_TEXT_BYTES = 4 * 1024 * 1024
-DIFF_SAFE_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color"]
+# Overrides submodule.<name>.ignore / diff.ignoreSubmodules so submodule changes are never hidden by config
+SUBMODULES_VISIBLE = "--ignore-submodules=none"
+DIFF_SAFE_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--submodule=short", SUBMODULES_VISIBLE]
 GIT_SAFE_CONFIG = [
     "-c", "core.quotepath=false",
     "-c", "core.pager=cat",
     "-c", "diff.noprefix=false",
     "-c", "diff.mnemonicPrefix=false",
+    "-c", "diff.autoRefreshIndex=false",  # keep `git diff` from rewriting .git/index
 ]
+STATUS_Z_ARGS = ["status", "--porcelain=v1", "-uall", "-z", SUBMODULES_VISIBLE]
 COMMIT_SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 DIFF_GIT_PREFIX = "diff --git "
 COMBINED_HEADER_RE = re.compile(r"^diff --(?:cc|combined) (.+)$")
@@ -122,12 +150,34 @@ def escape_tsv(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 
 
+# Fail closed: this script must never stage, commit, push, or change refs.
+READ_ONLY_GIT_COMMANDS = frozenset({
+    "cat-file", "diff", "diff-tree", "log", "ls-files", "ls-tree",
+    "merge-base", "rev-list", "rev-parse", "show", "status",
+})
+# These subcommands can also write, so only their exact read-only forms are allowed.
+READ_ONLY_GIT_FORMS = frozenset({
+    ("branch", "--show-current"),
+    ("remote",),
+    ("symbolic-ref", "-q", "HEAD"),
+    ("symbolic-ref", "-q", "refs/remotes/origin/HEAD"),
+})
+
+
+def assert_read_only_git(args: list[str]) -> None:
+    command = args[1] if args and args[0] == "--literal-pathspecs" else (args[0] if args else "")
+    writes_file = any(arg == "--output" or arg.startswith("--output=") for arg in args)
+    if writes_file or (command not in READ_ONLY_GIT_COMMANDS and tuple(args) not in READ_ONLY_GIT_FORMS):
+        raise RuntimeError(f"blocked non-read-only git command: {args}")
+
+
 def run_git(
     repo: Path,
     args: list[str],
     input_text: str | None = None,
     no_optional_locks: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    assert_read_only_git(args)
     prefix = ["git", *GIT_SAFE_CONFIG]
     if no_optional_locks:
         prefix.append("--no-optional-locks")
@@ -143,6 +193,7 @@ def run_git(
 
 
 def run_git_bytes(repo: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    assert_read_only_git(args)
     return subprocess.run(
         ["git", *GIT_SAFE_CONFIG, "-C", str(repo), *args],
         capture_output=True,
@@ -169,14 +220,22 @@ def is_sensitive_path(rel_path: str, tainted: set[str] | None = None) -> bool:
     name = norm.rsplit("/", 1)[-1].lower()
     if name in SENSITIVE_EXACT:
         return True
-    if name.startswith(".env.") and name not in {".env.example", ".env.sample", ".env.template"}:
+    if name.startswith(SENSITIVE_ENV_PREFIXES) and not ENV_TEMPLATE_RE.match(name):
         return True
     if name.endswith(".env") and name not in {"example.env", "sample.env", "template.env"}:
         return True
     low_norm = "/" + norm.lstrip("/").lower()
     if any(low_norm.endswith(suf) for suf in SENSITIVE_PATH_SUFFIXES):
         return True
-    return name.endswith(SENSITIVE_SUFFIXES)
+    if name.startswith(SSH_KEY_PREFIXES) and not name.endswith(".pub"):
+        return True
+    if KUBECONFIG_RE.match(name) or name.endswith(SENSITIVE_SUFFIXES):
+        return True
+    # A backup copy (server.key.bak, .kube/config.old) is as sensitive as the original
+    for suf in BACKUP_SUFFIXES:
+        if name.endswith(suf):
+            return is_sensitive_path(norm[:-len(suf)])
+    return False
 
 
 def unquote_git_path(raw: str) -> str:
@@ -284,11 +343,39 @@ def is_safe_repo_file(repo_resolved: Path, full: Path) -> tuple[bool, str]:
     return True, "file"
 
 
-def discover_repos(workspace: Path, max_depth: int) -> list[Path]:
+def find_enclosing_repo(path: Path) -> tuple[Path | None, str | None]:
+    """Return (repo_root, warning) for the git work tree containing path, if any."""
+    top = run_git(path, ["rev-parse", "--show-toplevel"])
+    if top.returncode == 0 and top.stdout.strip():
+        root = Path(top.stdout.rstrip("\r\n")).resolve()
+        if is_git_repo(root):
+            return root, None
+    if any(is_git_repo(p) for p in path.parents):
+        return None, f"{path} is inside a git repository that git cannot open: {top.stderr.strip() or top.stdout.strip()}"
+    return None, None
+
+
+def discover_repos(workspace: Path, max_depth: int) -> tuple[list[Path], list[str]]:
+    """Return (repos, warnings) for a workspace that is, contains, or sits inside git repositories."""
     workspace = workspace.resolve()
     if is_git_repo(workspace):
-        return [workspace]
+        return [workspace], []
+    repos = scan_child_repos(workspace, max_depth)
+    enclosing, warning = find_enclosing_repo(workspace)
+    if warning:
+        return repos, [warning]
+    if enclosing is None:
+        return repos, []
+    if not repos:
+        return [enclosing], []
+    return repos, [
+        f"Workspace {workspace} is inside git repository {enclosing}, which is NOT part of this snapshot "
+        "because nested repositories were found; add --repo for it if its changes are in scope"
+    ]
 
+
+def scan_child_repos(workspace: Path, max_depth: int) -> list[Path]:
+    """Find git repositories strictly below workspace (does not descend into a found repo)."""
     repos: list[Path] = []
     seen_repos: set[Path] = set()
     visited_dirs: set[Path] = {workspace}
@@ -327,6 +414,102 @@ def discover_repos(workspace: Path, max_depth: int) -> list[Path]:
     return repos
 
 
+def list_gitlinks(repo: Path) -> tuple[dict[str, str], str | None]:
+    """Return ({submodule_path: commit recorded in the index}, error)."""
+    res = run_git(repo, ["ls-files", "-s", "-z"])
+    if res.returncode != 0:
+        return {}, f"git ls-files -s failed: {res.stderr.strip() or res.returncode}"
+    links: dict[str, str] = {}
+    for rec in res.stdout.split("\0"):
+        if rec.startswith("160000 "):
+            meta, path = rec.split("\t", 1)
+            links[path] = meta.split(" ")[1]
+    return links, None
+
+
+def nested_repo_state(path: Path) -> dict[str, Any]:
+    """Fingerprint a submodule/nested repo: HEAD commit plus a digest of its uncommitted content."""
+    head = run_git(path, ["rev-parse", "--verify", "HEAD"])
+    state: dict[str, Any] = {"commit": head.stdout.strip() if head.returncode == 0 else None, "dirty_digest": None}
+    st = run_git(path, STATUS_Z_ARGS, no_optional_locks=True)
+    if st.returncode != 0:
+        state["dirty_digest"] = "unreadable"
+    elif st.stdout:
+        root = path.resolve()
+        content: list[Any] = [st.stdout]
+        for p in parse_status_paths(st.stdout)[0]:
+            try:
+                content.append([p, path_state(root, p)])
+            except OSError as exc:
+                content.append([p, f"error:{exc.errno}"])
+        state["dirty_digest"] = hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
+    return state
+
+
+def read_link_target(repo_resolved: Path, full: Path) -> str | None:
+    """Return the target of the first symlink/junction on the way from the repo root to full."""
+    cur = repo_resolved
+    for part in full.relative_to(repo_resolved).parts:
+        cur = cur / part
+        if is_symlink_or_junction(cur):
+            return os.readlink(str(cur))
+    return None
+
+
+def path_state(repo_resolved: Path, rel: str) -> dict[str, Any]:
+    """Return the change signature of one path. May raise OSError for unreadable files."""
+    full = repo_resolved / rel
+    is_safe, kind = is_safe_repo_file(repo_resolved, full)
+    if kind == "symlink":
+        return {"status": kind, "link_target": read_link_target(repo_resolved, full)}
+    if kind == "non-file" and is_git_repo(full):
+        return {"status": "git-repo", **nested_repo_state(full)}
+    if not is_safe:
+        return {"status": kind}
+    return {
+        "status": "present",
+        "sha256": sha256_file(full),
+        "executable": bool(full.stat().st_mode & stat.S_IXUSR),
+    }
+
+
+STATE_SIGNATURE_KEYS = ("sha256", "link_target", "executable", "commit", "dirty_digest", "index_commit")
+
+
+def states_differ(prev: dict[str, Any] | None, curr: dict[str, Any] | None) -> bool:
+    """Compare change signatures; keys absent from either side (older snapshot format) are ignored."""
+    if prev is None or curr is None:
+        return prev is not curr
+    if prev.get("status") != curr.get("status"):
+        return True
+    return any(k in prev and k in curr and prev[k] != curr[k] for k in STATE_SIGNATURE_KEYS)
+
+
+def nested_repo_warnings(repo: Path, git_state: dict[str, Any], max_depth: int, snapshotted: set[Path]) -> list[str]:
+    """Warn about dirty submodules and nested git repos whose contents this snapshot does not include."""
+    root = repo.resolve()
+    gitlinks: dict[str, str] = git_state["gitlinks"]
+    dirty = set(git_state["uncommitted_paths"])
+    warnings: list[str] = []
+    for rel in sorted(p for p in gitlinks if p in dirty and is_git_repo(root / p)):
+        if (root / rel).resolve() in snapshotted:
+            continue
+        state = nested_repo_state(root / rel)
+        warnings.append(
+            f"Submodule {rel!r} has changes (recorded {gitlinks[rel][:12]}, checked out {str(state['commit'])[:12]}, "
+            f"uncommitted edits: {'yes' if state['dirty_digest'] else 'no'}); "
+            f"its contents are NOT in this snapshot - review it with --repo {root / rel}"
+        )
+    nested = {p.relative_to(root).as_posix() for p in scan_child_repos(root, max_depth)}
+    nested |= {p.rstrip("/") for p in git_state["untracked_paths"] if p.endswith("/") and is_git_repo(root / p)}
+    for rel in sorted(nested - set(gitlinks)):
+        if (root / rel).resolve() not in snapshotted:
+            warnings.append(
+                f"Nested git repository {rel!r} is NOT in this snapshot - review it with --repo {root / rel}"
+            )
+    return warnings
+
+
 def parse_status_paths(porcelain_z: str) -> tuple[list[str], list[str], list[tuple[str, str]]]:
     """Parse `git status --porcelain=v1 -uall -z` into (changed, untracked, rename_edges)."""
     changed: list[str] = []
@@ -354,7 +537,11 @@ def parse_status_paths(porcelain_z: str) -> tuple[list[str], list[str], list[tup
 
 
 def parse_name_status_z(output: str) -> tuple[list[str], list[tuple[str, str]]]:
-    """Parse `git diff/diff-tree --name-status -z` preserving both paths and rename/copy edges."""
+    """Parse `git diff/diff-tree --name-status -z` preserving both paths and rename/copy edges.
+
+    Merge records from `--cc --combined-all-paths` carry one status letter per parent (e.g. 'RM')
+    followed by one path per parent and then the result path.
+    """
     paths: list[str] = []
     edges: list[tuple[str, str]] = []
     tokens = output.split("\0")
@@ -364,7 +551,12 @@ def parse_name_status_z(output: str) -> tuple[list[str], list[tuple[str, str]]]:
         i += 1
         if not status:
             continue
-        if status.startswith(("R", "C")) and i + 1 < len(tokens):
+        if len(status) > 1 and status.isalpha():
+            *parent_paths, new_path = tokens[i:i + len(status) + 1]
+            i += len(status) + 1
+            paths.extend([*parent_paths, new_path])
+            edges.extend((p, new_path) for p in parent_paths if p != new_path)
+        elif status.startswith(("R", "C")) and i + 1 < len(tokens):
             old_path = tokens[i]
             new_path = tokens[i + 1]
             i += 2
@@ -381,7 +573,7 @@ def parse_name_status_z(output: str) -> tuple[list[str], list[tuple[str, str]]]:
 def detect_git_state(repo: Path) -> dict[str, Any]:
     errors: list[str] = []
 
-    status_z = run_git(repo, ["status", "--porcelain=v1", "-uall", "-z"], no_optional_locks=True)
+    status_z = run_git(repo, STATUS_Z_ARGS, no_optional_locks=True)
     if status_z.returncode != 0:
         err_msg = status_z.stderr.strip() or f"git status exited {status_z.returncode}"
         errors.append(f"git status failed: {err_msg}")
@@ -399,6 +591,7 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
             "unpushed_has_merges": False,
             "unpushed_paths": [],
             "rename_edges": [],
+            "gitlinks": {},
             "tainted_sensitive": set(),
             "has_changes": False,
             "errors": errors,
@@ -490,7 +683,7 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
 
         if unpushed_commits:
             if unpushed_base:
-                ns_res = run_git(repo, ["diff", "-M", "--name-status", "-z", f"{unpushed_base}..HEAD"])
+                ns_res = run_git(repo, ["diff", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, f"{unpushed_base}..HEAD"])
                 if ns_res.returncode != 0:
                     errors.append(f"git diff --name-status failed: {ns_res.stderr.strip()}")
                 else:
@@ -499,7 +692,10 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
             elif unpushed_shas:
                 dt_res = run_git(
                     repo,
-                    ["diff-tree", "--stdin", "--root", "--cc", "-M", "--no-commit-id", "--name-status", "-r", "-z"],
+                    [
+                        "diff-tree", "--stdin", "--root", "--cc", "--combined-all-paths", "-M",
+                        "--no-commit-id", "--name-status", "-r", "-z", SUBMODULES_VISIBLE,
+                    ],
                     input_text="\n".join(unpushed_shas) + "\n",
                 )
                 if dt_res.returncode != 0:
@@ -508,6 +704,9 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
                     unpushed_paths, dt_edges = parse_name_status_z(dt_res.stdout)
                     rename_edges.extend(dt_edges)
 
+    gitlinks, gl_err = list_gitlinks(repo)
+    if gl_err:
+        errors.append(gl_err)
     tainted_sensitive = compute_tainted_closure(
         rename_edges,
         set(uncommitted_paths) | set(unpushed_paths),
@@ -528,6 +727,7 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
         "unpushed_has_merges": unpushed_has_merges,
         "unpushed_paths": unpushed_paths,
         "rename_edges": rename_edges,
+        "gitlinks": gitlinks,
         "tainted_sensitive": tainted_sensitive,
         "has_changes": has_changes,
         "errors": errors,
@@ -732,6 +932,7 @@ def save_blob_and_hashes(
     max_blob_bytes: int,
     save_blobs_for: set[str],
     tainted: set[str],
+    gitlinks: dict[str, str],
 ) -> dict[str, dict[str, Any]]:
     repo_resolved = repo.resolve()
     state: dict[str, dict[str, Any]] = {}
@@ -741,20 +942,20 @@ def save_blob_and_hashes(
             state[rel] = {"status": "sensitive-skipped"}
             continue
         full = repo_resolved / rel
-        is_safe, kind = is_safe_repo_file(repo_resolved, full)
-        if not is_safe:
-            state[rel] = {"status": kind}
-            continue
         try:
-            digest = sha256_file(full)
+            sig = path_state(repo_resolved, rel)
+            if rel in gitlinks:
+                sig["index_commit"] = gitlinks[rel]
+            if sig["status"] != "present":
+                state[rel] = sig
+                continue
             size = full.stat().st_size
             with full.open("rb") as fh:
                 head = fh.read(8192)
             bom_label, _ = detect_bom(head)
             is_binary = bom_label not in ("UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE") and (b"\x00" in head)
             entry: dict[str, Any] = {
-                "status": "present",
-                "sha256": digest,
+                **sig,
                 "size": size,
                 "is_binary": is_binary,
                 "bom": bom_label,
@@ -977,11 +1178,18 @@ def validate_text_filter_arg(label: str, val: str) -> str | None:
     return None
 
 
+def strip_dot_slash(path: str) -> str:
+    """Drop leading './' segments only; str.lstrip('./') would also eat the dot of '.github' or '.env'."""
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
 def target_matches_path(rel_path: str, targets: list[str]) -> bool:
     """Check whether a repo-relative POSIX path matches any normalized --target entry."""
     if not targets:
         return True
-    norm = rel_path.replace("\\", "/").lstrip("./")
+    norm = strip_dot_slash(rel_path.replace("\\", "/"))
     for t in targets:
         if t == ".":
             return True
@@ -1000,10 +1208,7 @@ def normalize_target_arg(val: str) -> tuple[str | None, str | None]:
         return None, "--target must not be empty"
     if "\x00" in val:
         return None, f"--target contains NUL byte: {val!r}"
-    norm = val.strip().replace("\\", "/")
-    while norm.startswith("./"):
-        norm = norm[2:]
-    norm = norm.rstrip("/")
+    norm = strip_dot_slash(val.strip().replace("\\", "/")).rstrip("/")
     if not norm:
         norm = "."
     if norm.startswith(("-", ":")):
@@ -1043,6 +1248,24 @@ def detect_default_base_ref(repo: Path, target_branch: str) -> str | None:
         if chk.returncode == 0 and chk.stdout.strip():
             return cand
     return None
+
+
+def resolve_local_branch(repo: Path, ref: str) -> str | None:
+    """Return the local branch name a ref (including HEAD) stands for, or None for SHAs, tags and remotes."""
+    res = run_git(repo, ["rev-parse", "--symbolic-full-name", ref])
+    full = res.stdout.strip() if res.returncode == 0 else ""
+    return full[len("refs/heads/"):] if full.startswith("refs/heads/") else None
+
+
+def same_commit_branch_warning(repo: Path, git_state: dict[str, Any], ref: str) -> str | None:
+    """Warn when ref is a different local branch that merely points at the checked-out commit."""
+    local = resolve_local_branch(repo, ref)
+    if local is None or local == git_state["branch"]:
+        return None
+    return (
+        f"{ref!r} points at the checked-out commit, but the active branch is {git_state['branch']!r}; "
+        "working-tree fixes would land there, not on the requested branch"
+    )
 
 
 def resolve_scoped_selection(
@@ -1145,7 +1368,7 @@ def resolve_scoped_selection(
                 if not errors and matched_shas and targets:
                     filtered_shas: list[str] = []
                     for sha in matched_shas:
-                        p_res = run_git(repo, ["diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "--name-only", "-r", "-z", sha])
+                        p_res = run_git(repo, ["diff-tree", "--root", "-m", "--first-parent", "--no-commit-id", "--name-only", "-r", "-z", SUBMODULES_VISIBLE, sha])
                         if p_res.returncode == 0:
                             cpaths = [p for p in p_res.stdout.split("\0") if p]
                             if any(target_matches_path(p, targets) for p in cpaths):
@@ -1188,11 +1411,12 @@ def resolve_scoped_selection(
                         tip_chk = run_git(repo, ["rev-parse", "--verify", f"{range_right}^{{commit}}"])
                         tip_sha = tip_chk.stdout.strip() if tip_chk.returncode == 0 else ""
                         if tip_sha:
-                            norm_r = re.sub(r"^refs/heads/", "", range_right)
-                            checked_out_branch_matches = (git_state["branch"] == norm_r) or (
-                                git_state["branch"] == "(detached)" and git_state["head_sha"] == tip_sha
-                            )
-                            if not checked_out_branch_matches:
+                            checked_out_branch_matches = git_state["head_sha"] == tip_sha
+                            if checked_out_branch_matches:
+                                twin_warning = same_commit_branch_warning(repo, git_state, range_right)
+                                if twin_warning:
+                                    warnings.append(twin_warning)
+                            else:
                                 warnings.append(
                                     f"Range tip {range_right!r} is not currently checked out (active: {git_state['branch']!r}); "
                                     "diff.txt reflects the range commits, while eol_bom_report.txt and on-disk reads reflect the checked-out tree."
@@ -1214,9 +1438,12 @@ def resolve_scoped_selection(
                         warnings.append(f"Branch/ref {branch!r} not found in auto-discovered repo {repo}; skipping")
                 else:
                     branch_sha = b_chk.stdout.strip()
-                    norm_b = re.sub(r"^refs/heads/", "", branch)
-                    checked_out_branch_matches = (git_state["branch"] == norm_b)
-                    if not checked_out_branch_matches:
+                    checked_out_branch_matches = git_state["head_sha"] == branch_sha
+                    if checked_out_branch_matches:
+                        twin_warning = same_commit_branch_warning(repo, git_state, branch)
+                        if twin_warning:
+                            warnings.append(twin_warning)
+                    else:
                         warnings.append(
                             f"Target branch {branch!r} is not currently checked out (active: {git_state['branch']!r}); "
                             "diff.txt reflects the target branch commits, while eol_bom_report.txt and on-disk reads reflect the checked-out tree."
@@ -1232,7 +1459,7 @@ def resolve_scoped_selection(
                         else:
                             resolved_base_ref = base
                     else:
-                        resolved_base_ref = detect_default_base_ref(repo, branch)
+                        resolved_base_ref = detect_default_base_ref(repo, resolve_local_branch(repo, branch) or branch)
                         if not resolved_base_ref and not has_log_filters:
                             warnings.append(
                                 f"Could not auto-detect a distinct base branch for {branch!r}; "
@@ -1299,7 +1526,7 @@ def resolve_scoped_selection(
 
             # Always collect rename/copy edges WITHOUT -- *targets first so sensitive-source renames propagate taint
             if cumulative_base and cumulative_tip:
-                ns_res = run_git(repo, ["diff", "-M", "--name-status", "-z", f"{cumulative_base}..{cumulative_tip}"])
+                ns_res = run_git(repo, ["diff", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, f"{cumulative_base}..{cumulative_tip}"])
                 if ns_res.returncode != 0:
                     errors.append(f"git diff --name-status (scoped) failed: {ns_res.stderr.strip()}")
                 else:
@@ -1309,7 +1536,7 @@ def resolve_scoped_selection(
             else:
                 dt_res = run_git(
                     repo,
-                    ["diff-tree", "--stdin", "--root", "-m", "--first-parent", "-M", "--no-commit-id", "--name-status", "-r", "-z"],
+                    ["diff-tree", "--stdin", "--root", "-m", "--first-parent", "-M", "--no-commit-id", "--name-status", "-r", "-z", SUBMODULES_VISIBLE],
                     input_text="\n".join(matched_shas) + "\n",
                 )
                 if dt_res.returncode != 0:
@@ -1329,7 +1556,7 @@ def resolve_scoped_selection(
 
     # 3. Working-tree changes (always included for target-only or when --include-working-tree is set)
     if (include_wt or (targets and not has_commit_selectors)) and not errors and not ref_missing_in_repo:
-        st_cmd = ["status", "--porcelain=v1", "-uall", "-z"]
+        st_cmd = list(STATUS_Z_ARGS)
         if targets:
             st_cmd.extend(["--", *targets])
         st_res = run_git(repo, st_cmd, no_optional_locks=True)
@@ -1574,6 +1801,32 @@ def build_full_changes_diff(
     return text, False, errors
 
 
+def git_mode_executable(repo: Path, rev: str | None, rel: str) -> bool | None:
+    """Return whether rel is executable in commit rev, or None when it is not a regular file there."""
+    if not rev:
+        return None
+    res = run_git(repo, ["--literal-pathspecs", "ls-tree", "-z", rev, "--", rel])
+    mode = res.stdout.split(" ", 1)[0] if res.returncode == 0 else ""
+    return {"100644": False, "100755": True}.get(mode)
+
+
+def describe_link(state: dict[str, Any] | None) -> str:
+    target = state.get("link_target") if state else None
+    if not isinstance(target, str):
+        return str(state.get("status")) if state else "None"
+    # Non-UTF-8 targets hold lone surrogates that cannot be written to delta.diff as-is
+    return f"symlink to '{escape_tsv(target.encode('utf-8', errors='replace').decode('utf-8'))}'"
+
+
+def describe_git_repo(state: dict[str, Any] | None) -> str:
+    if not state or state.get("status") != "git-repo":
+        return str(state.get("status")) if state else "None"
+    digest = state.get("dirty_digest")
+    dirty = f"dirty:{digest[:12]}" if digest else "clean"
+    index = f", recorded {str(state['index_commit'])[:12]}" if state.get("index_commit") else ""
+    return f"commit {str(state.get('commit'))[:12]} {dirty}{index}"
+
+
 def build_delta_diff(
     repo: Path,
     prev_state: dict[str, dict[str, Any]],
@@ -1637,9 +1890,7 @@ def build_delta_diff(
             if safe_now or kind_now in ("symlink", "non-file", "invalid", "outside-repo"):
                 continue
 
-        prev_sig = (prev.get("status"), prev.get("sha256")) if prev else None
-        curr_sig = (curr.get("status"), curr.get("sha256")) if curr else None
-        if prev_sig == curr_sig:
+        if not states_differ(prev, curr):
             continue
         delta_files.append(rel)
 
@@ -1657,16 +1908,31 @@ def build_delta_diff(
             append_chunk(f"=== {rel} (SENSITIVE FILE - CONTENT OMITTED) ===\n")
             continue
         if curr_status == "symlink" or prev_status == "symlink":
-            append_chunk(f"=== {rel} (symlink state changed: {prev_status} -> {curr_status}) ===\n")
+            append_chunk(f"=== {rel} (symlink state changed: {describe_link(prev)} -> {describe_link(curr)}) ===\n")
+            continue
+        if curr_status != "present" and ("git-repo" in (curr_status, prev_status) or "index_commit" in (curr or {})):
+            append_chunk(
+                f"=== {rel} (submodule/nested git repo changed: {describe_git_repo(prev)} -> {describe_git_repo(curr)}; "
+                "its internal diff is NOT shown, review it with --repo) ===\n"
+            )
             continue
         if (
             curr_status in ("outside-repo", "non-file", "invalid")
-            or prev_status in ("outside-repo", "non-file", "invalid")
+            or prev_status in ("outside-repo", "non-file", "invalid", "git-repo")
             or (curr_status and curr_status.startswith("error:"))
             or (prev_status and prev_status.startswith("error:"))
         ):
             append_chunk(f"=== {rel} (unreadable/non-file/outside-repo: {prev_status} -> {curr_status}) ===\n")
             continue
+        if curr and curr_status == "present":
+            was_exec = prev.get("executable") if prev else (
+                git_mode_executable(repo, prev_head_sha, rel) if prev_rev_valid else None
+            )
+            if was_exec is not None and was_exec != curr.get("executable"):
+                modes = ("100755", "100644") if was_exec else ("100644", "100755")
+                append_chunk(f"=== {rel} (mode changed: {modes[0]} -> {modes[1]}) ===\n")
+            if prev and prev.get("sha256") == curr.get("sha256"):
+                continue
         if (prev and prev.get("is_binary")) or (curr and curr.get("is_binary")):
             append_chunk(f"=== {rel} (binary file changed: {prev_status} -> {curr_status}) ===\n")
             continue
@@ -1761,7 +2027,10 @@ def validate_prev_snapshot_schema(loaded: Any) -> tuple[bool, str]:
     files = loaded.get("files")
     if not isinstance(files, dict):
         return False, "'files' must be a JSON object"
-    for k, v in files.items():
+    out_of_scope = loaded.get("out_of_scope_dirty", {})
+    if not isinstance(out_of_scope, dict):
+        return False, "'out_of_scope_dirty' must be a JSON object"
+    for k, v in [*files.items(), *out_of_scope.items()]:
         if not isinstance(k, str) or not k or "\x00" in k or not isinstance(v, dict):
             return False, f"invalid entry for files[{k!r}]"
         if not isinstance(v.get("status"), str) or not v["status"] or "\x00" in v["status"]:
@@ -1770,8 +2039,12 @@ def validate_prev_snapshot_schema(loaded: Any) -> tuple[bool, str]:
             return False, f"files[{k!r}].blob must be a non-empty string without NUL bytes or null"
         if v.get("sha256") is not None and (not isinstance(v.get("sha256"), str) or not v["sha256"] or "\x00" in v["sha256"]):
             return False, f"files[{k!r}].sha256 must be a non-empty string without NUL bytes or null"
-        if v.get("is_binary") is not None and not isinstance(v.get("is_binary"), bool):
-            return False, f"files[{k!r}].is_binary must be a boolean or null"
+        for key in ("link_target", "commit", "dirty_digest", "index_commit"):
+            if v.get(key) is not None and not isinstance(v[key], str):
+                return False, f"files[{k!r}].{key} must be a string or null"
+        for key in ("is_binary", "executable"):
+            if v.get(key) is not None and not isinstance(v[key], bool):
+                return False, f"files[{k!r}].{key} must be a boolean or null"
         if v.get("blob_skip_reason") is not None and (
             not isinstance(v.get("blob_skip_reason"), str) or not v["blob_skip_reason"] or "\x00" in v["blob_skip_reason"]
         ):
@@ -1872,7 +2145,9 @@ def process_repo(
     repo_out = out_dir / repo_id
     repo_out.mkdir(parents=True, exist_ok=True)
 
-    warnings: list[str] = list(scoped_result.get("warnings", [])) if scoped_result else []
+    warnings: list[str] = list(git_state.get("warnings", []))
+    if scoped_result:
+        warnings.extend(scoped_result.get("warnings", []))
     errors: list[str] = list(git_state.get("errors", [])) + (list(scoped_result.get("errors", [])) if scoped_result else [])
     # Always purge ALL prior artifacts once up front so no stale blob, diff, or symlink survives
     purge_errs = clean_repo_out_artifacts(repo_out, STALE_ALL_ARTIFACTS)
@@ -1988,7 +2263,7 @@ def process_repo(
                                 baseline_mode = loaded.get("baseline_mode", loaded.get("mode", "full-changes"))
                                 if isinstance(loaded.get("tainted_sensitive"), list):
                                     prev_tainted = set(loaded["tainted_sensitive"])
-                                for fp, meta in loaded["files"].items():
+                                for fp, meta in [*loaded["files"].items(), *loaded.get("out_of_scope_dirty", {}).items()]:
                                     if meta.get("status") == "sensitive-skipped":
                                         prev_tainted.add(fp)
             else:
@@ -2070,12 +2345,16 @@ def process_repo(
 
     list_truncated = False
     baseline_dirty: list[str] | None = None
+    # Dirty files outside a scoped review: tracked so a later edit to one of them still reaches the delta
+    out_of_scope_paths: set[str] = set()
+    prev_out_of_scope: dict[str, dict[str, Any]] = {}
     if mode == "full-repo" or (mode == "delta" and baseline_mode == "full-repo"):
         list_truncated = repo_list_truncated
         in_scope_files = sorted(set(repo_files_all) | set(dirty_files))
     elif mode == "scoped" and scoped_result is not None:
         baseline_dirty = list(dirty_files)
         in_scope_files = list(scoped_result["in_scope_files"])
+        out_of_scope_paths = set(dirty_files) - set(in_scope_files)
     elif mode == "delta" and prev_data is not None:
         prev_keys = set(prev_data.get("files", {}).keys())
         if baseline_mode == "scoped" and isinstance(prev_data.get("baseline_dirty"), list):
@@ -2084,6 +2363,13 @@ def process_repo(
             base_dirty_set = set(baseline_dirty)
             newly_dirty = set(dirty_files) - base_dirty_set
             in_scope_files = sorted(prev_keys | newly_dirty)
+            prev_out_of_scope = prev_data.get("out_of_scope_dirty", {})
+            out_of_scope_paths = set(prev_out_of_scope) - set(in_scope_files)
+            if "out_of_scope_dirty" not in prev_data and base_dirty_set - prev_keys:
+                warnings.append(
+                    "Previous snapshot has no signatures for out-of-scope dirty files; "
+                    "edits made to them since that round cannot be detected"
+                )
         else:
             in_scope_files = sorted(set(dirty_files) | prev_keys)
     else:
@@ -2095,9 +2381,19 @@ def process_repo(
         all_rename_edges.extend(scoped_result.get("rename_edges", []))
     tainted = compute_tainted_closure(
         all_rename_edges,
-        set(in_scope_files),
+        set(in_scope_files) | out_of_scope_paths,
         tainted | prev_tainted,
     )
+    curr_blobs_dir = repo_out / "blobs"
+    gitlinks: dict[str, str] = git_state["gitlinks"]
+    out_of_scope_state = save_blob_and_hashes(
+        repo, sorted(out_of_scope_paths), curr_blobs_dir, max_blob_bytes, out_of_scope_paths, tainted, gitlinks
+    )
+    # An out-of-scope file edited since the previous round joins the reviewed scope from here on
+    edited_since_prev = [p for p in prev_out_of_scope if p in out_of_scope_state and states_differ(prev_out_of_scope[p], out_of_scope_state[p])]
+    for p in edited_since_prev:
+        del out_of_scope_state[p]
+    in_scope_files = sorted(set(in_scope_files) | set(edited_since_prev))
     sensitive_files = sorted(p for p in in_scope_files if is_sensitive_path(p, tainted))
     write_utf8_lf(repo_out / "file_list.txt", "\n".join(in_scope_files) + ("\n" if in_scope_files else ""))
 
@@ -2107,7 +2403,7 @@ def process_repo(
         if tr_err:
             errors.append(f"git ls-files (tracked) failed: {tr_err}")
 
-    save_blobs_for = set(dirty_files)
+    save_blobs_for = set(dirty_files) | set(edited_since_prev)
     if mode == "scoped":
         save_blobs_for |= set(in_scope_files)
     elif mode == "full-repo" or baseline_mode == "full-repo":
@@ -2135,8 +2431,7 @@ def process_repo(
     elif mode == "delta" and prev_data is not None and isinstance(prev_data.get("scope"), dict):
         scope_meta = prev_data["scope"]
 
-    curr_blobs_dir = repo_out / "blobs"
-    curr_state = save_blob_and_hashes(repo, in_scope_files, curr_blobs_dir, max_blob_bytes, save_blobs_for, tainted)
+    curr_state = save_blob_and_hashes(repo, in_scope_files, curr_blobs_dir, max_blob_bytes, save_blobs_for, tainted, gitlinks)
     write_utf8_lf(
         repo_out / "snapshot_state.json",
         json.dumps(
@@ -2150,6 +2445,7 @@ def process_repo(
                 "head_sha": git_state["head_sha"],
                 "tainted_sensitive": sorted(tainted),
                 "files": curr_state,
+                "out_of_scope_dirty": out_of_scope_state,
             },
             indent=2,
         )
@@ -2205,7 +2501,7 @@ def process_repo(
                 print(f"[WARN] {msg}", file=sys.stderr)
         delta_files, delta_text, delta_truncated = build_delta_diff(
             repo=repo,
-            prev_state=prev_data.get("files", {}),
+            prev_state={**{p: prev_out_of_scope[p] for p in edited_since_prev}, **prev_data.get("files", {})},
             prev_blobs_dir=prev_repo_dir / "blobs",
             prev_head_sha=prev_head_sha,
             curr_state=curr_state,
@@ -2226,7 +2522,7 @@ def process_repo(
         write_utf8_lf(delta_diff_file, delta_text)
         delta_diff_path_out = str(delta_diff_file)
 
-    st_short = run_git(repo, ["status", "--short", "-uall"], no_optional_locks=True)
+    st_short = run_git(repo, ["status", "--short", "-uall", SUBMODULES_VISIBLE], no_optional_locks=True)
     if st_short.returncode != 0:
         st_err = f"git status --short failed: {st_short.stderr.strip() or st_short.returncode}"
         errors.append(st_err)
@@ -2461,12 +2757,14 @@ def main() -> int:
                 return 2
             add_candidate(p)
 
+    workspace_warnings: list[str] = []
     if args.workspace:
         ws = Path(args.workspace).expanduser().resolve()
         if not ws.is_dir():
             print(f"[ERROR] --workspace directory does not exist: {ws}", file=sys.stderr)
             return 2
-        for found in discover_repos(ws, max_depth=args.max_depth):
+        found_repos, workspace_warnings = discover_repos(ws, max_depth=args.max_depth)
+        for found in found_repos:
             add_candidate(found)
 
     prev_repo_paths: set[Path] = set()
@@ -2551,6 +2849,8 @@ def main() -> int:
             print(f"[ERROR] Git inspection failed for {repo}: {'; '.join(git_state['errors'])}", file=sys.stderr)
             continue
 
+        git_state["warnings"] = nested_repo_warnings(repo, git_state, args.max_depth, seen_candidates)
+
         scoped_result: dict[str, Any] | None = None
         if args.mode == "scoped" and scope_cfg is not None:
             scoped_result = resolve_scoped_selection(
@@ -2582,6 +2882,8 @@ def main() -> int:
                     print(f"[ERROR] Cleanup failed for clean repo {repo}: {'; '.join(clean_errs)}", file=sys.stderr)
                     continue
             skipped_clean.append(str(repo))
+            # No repo_manifest.json is written for a skipped repo, so surface its warnings at the top level
+            workspace_warnings.extend(f"{repo}: {w}" for w in git_state["warnings"])
             continue
 
         entry = process_repo(
@@ -2609,6 +2911,7 @@ def main() -> int:
         "repos_included": included,
         "repos_skipped_clean": skipped_clean,
         "repos_errored": errored_repos,
+        "warnings": workspace_warnings,
     }
     manifest_path = out_dir / "manifest.json"
     rm_err = remove_stale_path(manifest_path)
@@ -2616,6 +2919,8 @@ def main() -> int:
         print(f"[ERROR] {rm_err}", file=sys.stderr)
         return 1
     write_utf8_lf(manifest_path, json.dumps(manifest, indent=2) + "\n")
+    for w in workspace_warnings:
+        print(f"[WARN] {w}", file=sys.stderr)
     print(
         f"Snapshot ready: {manifest_path} "
         f"({len(included)} included, {len(skipped_clean)} clean skipped, {len(errored_repos)} errored)"
