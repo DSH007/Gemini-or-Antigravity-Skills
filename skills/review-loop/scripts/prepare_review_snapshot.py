@@ -625,6 +625,16 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
     if not has_commits:
         tracking_status = "no-commits"
     else:
+        # Collect unstaged rename edges vs HEAD (without -- *targets) so `mv .env config.txt` propagates taint.
+        # -B lets git detect rewrites onto existing tracked files (>= ~400 bytes).
+        # Smaller overwrite renames and untracked copies (e.g., `cp .env new.txt`) remain outside git rename detection.
+        if uncommitted_paths:
+            wt_ns_res = run_git(repo, ["diff", "-B", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, "HEAD"])
+            if wt_ns_res.returncode != 0:
+                errors.append(f"git diff --name-status HEAD failed: {wt_ns_res.stderr.strip()}")
+            else:
+                _, wt_edges = parse_name_status_z(wt_ns_res.stdout)
+                rename_edges.extend(wt_edges)
         up_res = run_git(repo, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
         if up_res.returncode == 0 and up_res.stdout.strip():
             upstream_ref = up_res.stdout.strip()
@@ -683,7 +693,7 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
 
         if unpushed_commits:
             if unpushed_base:
-                ns_res = run_git(repo, ["diff", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, f"{unpushed_base}..HEAD"])
+                ns_res = run_git(repo, ["diff", "-B", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, f"{unpushed_base}..HEAD"])
                 if ns_res.returncode != 0:
                     errors.append(f"git diff --name-status failed: {ns_res.stderr.strip()}")
                 else:
@@ -693,7 +703,7 @@ def detect_git_state(repo: Path) -> dict[str, Any]:
                 dt_res = run_git(
                     repo,
                     [
-                        "diff-tree", "--stdin", "--root", "--cc", "--combined-all-paths", "-M",
+                        "diff-tree", "--stdin", "--root", "--cc", "--combined-all-paths", "-B", "-M",
                         "--no-commit-id", "--name-status", "-r", "-z", SUBMODULES_VISIBLE,
                     ],
                     input_text="\n".join(unpushed_shas) + "\n",
@@ -1526,7 +1536,7 @@ def resolve_scoped_selection(
 
             # Always collect rename/copy edges WITHOUT -- *targets first so sensitive-source renames propagate taint
             if cumulative_base and cumulative_tip:
-                ns_res = run_git(repo, ["diff", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, f"{cumulative_base}..{cumulative_tip}"])
+                ns_res = run_git(repo, ["diff", "-B", "-M", "--name-status", "-z", SUBMODULES_VISIBLE, f"{cumulative_base}..{cumulative_tip}"])
                 if ns_res.returncode != 0:
                     errors.append(f"git diff --name-status (scoped) failed: {ns_res.stderr.strip()}")
                 else:
@@ -1536,7 +1546,7 @@ def resolve_scoped_selection(
             else:
                 dt_res = run_git(
                     repo,
-                    ["diff-tree", "--stdin", "--root", "-m", "--first-parent", "-M", "--no-commit-id", "--name-status", "-r", "-z", SUBMODULES_VISIBLE],
+                    ["diff-tree", "--stdin", "--root", "-m", "--first-parent", "-B", "-M", "--no-commit-id", "--name-status", "-r", "-z", SUBMODULES_VISIBLE],
                     input_text="\n".join(matched_shas) + "\n",
                 )
                 if dt_res.returncode != 0:
